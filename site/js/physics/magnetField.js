@@ -354,3 +354,202 @@ export function stepMagnetization(config, progress, dt = 0.016) {
     },
   };
 }
+
+/**
+ * Represent a magnet body as compact collision circles in world space so attracting magnets
+ * snap cleanly pole-to-pole without penetrating or exploding.
+ */
+function getMagnetCollisionCircles(mag) {
+  const halfLen = mag.halfLength ?? MC.DEFAULT_HALF_LENGTH;
+  const c = Math.cos(mag.angle || 0);
+  const s = Math.sin(mag.angle || 0);
+  const toWorld = (lx, ly) => ({
+    x: mag.x + lx * c - ly * s,
+    y: mag.y + lx * s + ly * c,
+    r: 0.44,
+  });
+
+  if (mag.type === 'u') {
+    const armY = mag.armHalfSep ?? MC.U_ARM_HALF_SEP;
+    return [
+      toWorld(-halfLen * 0.85, 0),
+      toWorld(-halfLen * 0.72, armY * 0.85),
+      toWorld(-halfLen * 0.72, -armY * 0.85),
+      toWorld(halfLen * 0.1, armY),
+      toWorld(halfLen * 0.1, -armY),
+      toWorld(halfLen * 0.72, armY),
+      toWorld(halfLen * 0.72, -armY),
+    ];
+  }
+
+  return [
+    toWorld(-halfLen * 0.74, 0),
+    toWorld(0, 0),
+    toWorld(halfLen * 0.74, 0),
+  ];
+}
+
+/**
+ * Step 2D rigid-body magnetic attraction / repulsion between magnets when playback is active.
+ *
+ * Physics rules:
+ *   - Unlike poles (N-S, S-N) attract; like poles (N-N, S-S) repel.
+ *   - Finite interaction cutoff (MC.INTERACT_RANGE) with smooth window so distant magnets stay still.
+ *   - Exact Newton's 3rd Law (equal and opposite pole forces) + dipole alignment torque + damping.
+ *   - Solid body collision separation prevents magnets from overlapping when snapped together.
+ */
+export function stepMagnetInteractions(magnets, velocities = {}, dt = 0.016) {
+  if (!magnets || magnets.length < 2) {
+    return { interacting: false, mode: 'idle', pairs: [] };
+  }
+
+  const subSteps = 2;
+  const h = Math.min(0.025, Math.max(0.002, dt / subSteps));
+  const soft2 = 0.58 * 0.58;
+  const range = MC.INTERACT_RANGE;
+  let lastPairs = [];
+  let anyAttract = false;
+  let anyRepel = false;
+
+  for (const m of magnets) {
+    if (!velocities[m.id]) {
+      velocities[m.id] = { vx: 0, vy: 0, omega: 0 };
+    }
+  }
+
+  for (let s = 0; s < subSteps; s++) {
+    const forces = magnets.map(() => ({ fx: 0, fy: 0, tau: 0 }));
+    const polesList = magnets.map((m) => getMagnetPoles(m));
+    const stepPairs = [];
+
+    for (let i = 0; i < magnets.length; i++) {
+      for (let j = i + 1; j < magnets.length; j++) {
+        const mA = magnets[i];
+        const mB = magnets[j];
+        const pListA = polesList[i];
+        const pListB = polesList[j];
+
+        let pairFxOnA = 0;
+        let pairFyOnA = 0;
+        let activePair = false;
+
+        for (const pA of pListA) {
+          for (const pB of pListB) {
+            const rx = pA.x - pB.x;
+            const ry = pA.y - pB.y;
+            const d = Math.hypot(rx, ry);
+            if (d >= range) continue;
+            activePair = true;
+
+            const w = 1 - (d / range) ** 2;
+            const r2 = d * d + soft2;
+            const fCoeff = (MC.INTERACT_FORCE_K * pA.q * pB.q * w) / (r2 * Math.sqrt(r2));
+            const fx = fCoeff * rx;
+            const fy = fCoeff * ry;
+
+            forces[i].fx += fx;
+            forces[i].fy += fy;
+            forces[j].fx -= fx;
+            forces[j].fy -= fy;
+
+            pairFxOnA += fx;
+            pairFyOnA += fy;
+
+            // Torque around each magnet's center of mass
+            const tauScale = MC.INTERACT_TORQUE_K / MC.INTERACT_FORCE_K;
+            forces[i].tau += ((pA.x - mA.x) * fy - (pA.y - mA.y) * fx) * tauScale;
+            forces[j].tau += ((pB.x - mB.x) * -fy - (pB.y - mB.y) * -fx) * tauScale;
+          }
+        }
+
+        if (activePair) {
+          const dxC = mB.x - mA.x;
+          const dyC = mB.y - mA.y;
+          const radialDot = pairFxOnA * dxC + pairFyOnA * dyC;
+          const pairType = radialDot > 0.03 ? 'attract' : radialDot < -0.03 ? 'repel' : 'align';
+          if (pairType === 'attract') anyAttract = true;
+          if (pairType === 'repel') anyRepel = true;
+          stepPairs.push({ aId: mA.id, bId: mB.id, type: pairType });
+        }
+      }
+    }
+    lastPairs = stepPairs;
+
+    // Integrate damped rigid-body motion
+    const linDecay = Math.exp(-MC.LINEAR_DAMPING * h);
+    const angDecay = Math.exp(-MC.ANGULAR_DAMPING * h);
+    for (let i = 0; i < magnets.length; i++) {
+      const m = magnets[i];
+      const v = velocities[m.id];
+      const f = forces[i];
+
+      v.vx = clamp((v.vx + f.fx * h) * linDecay, -MC.MAX_LINEAR_SPEED, MC.MAX_LINEAR_SPEED);
+      v.vy = clamp((v.vy + f.fy * h) * linDecay, -MC.MAX_LINEAR_SPEED, MC.MAX_LINEAR_SPEED);
+      v.omega = clamp((v.omega + f.tau * h) * angDecay, -MC.MAX_ANGULAR_SPEED, MC.MAX_ANGULAR_SPEED);
+
+      if (Math.hypot(f.fx, f.fy) < 0.02 && Math.hypot(v.vx, v.vy) < 0.015) {
+        v.vx = 0;
+        v.vy = 0;
+      }
+      if (Math.abs(f.tau) < 0.02 && Math.abs(v.omega) < 0.015) {
+        v.omega = 0;
+      }
+
+      m.x += v.vx * h;
+      m.y += v.vy * h;
+      m.angle += v.omega * h;
+    }
+
+    // Solid non-overlapping collision separation across magnet pairs
+    for (let iter = 0; iter < 2; iter++) {
+      for (let i = 0; i < magnets.length; i++) {
+        for (let j = i + 1; j < magnets.length; j++) {
+          const mA = magnets[i];
+          const mB = magnets[j];
+          const cA = getMagnetCollisionCircles(mA);
+          const cB = getMagnetCollisionCircles(mB);
+          for (const a of cA) {
+            for (const b of cB) {
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const dist = Math.hypot(dx, dy);
+              const minD = a.r + b.r;
+              if (dist < minD) {
+                const nx = dist > 1e-6 ? dx / dist : 1;
+                const ny = dist > 1e-6 ? dy / dist : 0;
+                const pen = minD - dist;
+                mA.x -= nx * pen * 0.5;
+                mA.y -= ny * pen * 0.5;
+                mB.x += nx * pen * 0.5;
+                mB.y += ny * pen * 0.5;
+
+                // Dampen closing velocity along collision normal
+                const vA = velocities[mA.id];
+                const vB = velocities[mB.id];
+                const relVn = (vB.vx - vA.vx) * nx + (vB.vy - vA.vy) * ny;
+                if (relVn < 0) {
+                  vA.vx += nx * relVn * 0.5;
+                  vA.vy += ny * relVn * 0.5;
+                  vB.vx -= nx * relVn * 0.5;
+                  vB.vy -= ny * relVn * 0.5;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Keep magnets cleanly inside canvas boundaries
+    for (const m of magnets) {
+      const v = velocities[m.id];
+      if (m.x < -7.3) { m.x = -7.3; if (v.vx < 0) v.vx = 0; }
+      if (m.x > 7.3) { m.x = 7.3; if (v.vx > 0) v.vx = 0; }
+      if (m.y < -3.5) { m.y = -3.5; if (v.vy < 0) v.vy = 0; }
+      if (m.y > 3.5) { m.y = 3.5; if (v.vy > 0) v.vy = 0; }
+    }
+  }
+
+  const mode = anyAttract && anyRepel ? 'mixed' : anyAttract ? 'attract' : anyRepel ? 'repel' : 'idle';
+  return { interacting: lastPairs.length > 0, mode, pairs: lastPairs };
+}

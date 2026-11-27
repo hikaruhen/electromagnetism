@@ -19,12 +19,19 @@ export const MAGNET_CONSTANTS = {
   STEEL_MAX_REMANENT: 0.85,
   DEFAULT_HALF_LENGTH: 1.65,
   U_ARM_HALF_SEP: 1.15,
+  INTERACT_RANGE: 5.8,        // Finite cutoff distance (world units) for magnet-magnet attraction/repulsion
+  INTERACT_FORCE_K: 0.048,    // Scales pole-pole force into smooth visible acceleration
+  INTERACT_TORQUE_K: 0.055,   // Scales pole-pole torque into smooth alignment rotation
+  LINEAR_DAMPING: 2.4,
+  ANGULAR_DAMPING: 3.8,
+  MAX_LINEAR_SPEED: 6.5,
+  MAX_ANGULAR_SPEED: 4.5,
 };
 
 // 2-2 Current Magnetic Effect
 export const CURRENT_CONSTANTS = {
   EARTH_FIELD: 1.0,           // Normalized Earth horizontal B_N = 1.0 (schematic units)
-  WIRE_K: 1.35,               // B_wire = WIRE_K * I / r (1 cell at r=1 gives ~53° deflection)
+  WIRE_K: 0.58,               // B_wire = WIRE_K * I / r (at r=1: 1 cell≈30°, 2 cells≈49°, 3 cells≈60°)
   CURRENT_PER_CELL: 1.0,      // 1 battery cell = 1.0 A (schematic)
   WIRE_MIN_R: 0.35,
   SOLENOID_K: 0.22,           // B_solenoid = SOLENOID_K * I * (N/L) * (1 + CORE_GAIN * ins)

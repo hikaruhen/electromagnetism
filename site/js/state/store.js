@@ -10,7 +10,7 @@ import { COMPASS_DYNAMICS, createNeedleState } from '../physics/compassDynamics.
  */
 
 export const MAX_MAGNETS = 6;
-export const MIN_MAGNETS = 1;
+export const MIN_MAGNETS = 0;
 export const MAX_HANDS = 4;
 export const MIN_HANDS = 0;
 
@@ -42,10 +42,12 @@ export function createInitialState() {
       '2-1': {
         subMode: 'field', // 'field' | 'magnetize'
         config: {
-          magnetSetup: 'single-bar', // 'single-bar' | 'unlike-bars' | 'like-bars' | 'u-magnet' | 'custom'
+          magnetSetup: 'single-bar', // 'single-bar' | 'unlike-bars' | 'like-bars' | 'u-magnet' | 'custom' | 'empty'
           showFieldLines: true,
           showFilings: true,
-          // 1..6 freely addable, draggable, & 360-deg rotatable magnets
+          showBgNeedles: false,
+          showCompasses: true,
+          // 0..6 freely addable, draggable, & 360-deg rotatable magnets
           magnets: [
             { id: 'mag-1', type: 'bar', x: 0, y: 0, angle: Math.PI, halfLength: 1.65, strength: 1, flipped: false },
           ],
@@ -63,6 +65,8 @@ export function createInitialState() {
           magnetization: 0,
           remanence: 0,
           clipsHeld: 0,
+          magnetVelocities: {},
+          lastInteractionMode: 'idle',
         },
       },
       '2-2': {
@@ -170,6 +174,7 @@ export function createInitialState() {
           coilVy: 0,
           autoPhase: 0,
           genThetaRad: 0,
+          genManualOmega: 0,
           genWaveHistory: [],
           flowPhase: 0,
         },
@@ -305,9 +310,18 @@ export function createStore() {
       const idx = cfg.magnets.findIndex((m) => m.id === id);
       if (idx === -1) return false;
       cfg.magnets.splice(idx, 1);
-      cfg.magnetSetup = 'custom';
+      delete state.labs['2-1'].progress.magnetVelocities[id];
+      cfg.magnetSetup = cfg.magnets.length === 0 ? 'empty' : 'custom';
       notify();
       return true;
+    },
+    clearMagnets() {
+      const cfg = state.labs['2-1'].config;
+      cfg.magnets = [];
+      cfg.magnetSetup = 'empty';
+      state.labs['2-1'].progress.magnetVelocities = {};
+      state.labs['2-1'].progress.lastInteractionMode = 'idle';
+      notify();
     },
     addRightHand(scope) {
       let list = null;

@@ -182,6 +182,7 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     ${renderCurrentFlowPath(wirePathD, selectedRes.circuitActive, lab.progress.flowPhase, {
       showElectron: showE,
       reverse: cfg.wirePolarity < 0,
+      speedScale: Math.max(1, cfg.wireCells),
     })}
   `;
 
@@ -240,14 +241,37 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     };
   });
 
-  const renderCompEntry = (e) =>
-    renderCompass(e.sx, e.sy, e.radius, e.angleSvgDeg, {
-      zeroField: e.res.compassIndeterminate,
-      turningDir: e.comp.turningDir || 0,
-      selected: e.isSelected && compassList.length > 1,
-      label: compassList.length > 1 ? e.tag : '',
-      showRose: compassList.length <= 2,
-    });
+  const renderCompEntry = (e) => {
+    // Draw a subtle deflection sector wedge from North (0°) to current angle so 1/2/3 battery jumps are immediately visible!
+    let sectorSvg = '';
+    if (selectedRes.circuitActive && e.res.headingDeg !== null && Math.abs(e.res.headingDeg) > 3 && Math.abs(e.res.headingDeg) < 175) {
+      const rSec = e.radius - 4;
+      const startX = e.sx;
+      const startY = e.sy - rSec;
+      const endRad = -e.comp.angleRad; // SVG angle where -PI/2 is North
+      const endX = e.sx + rSec * Math.cos(endRad);
+      const endY = e.sy + rSec * Math.sin(endRad);
+      const sweep = e.res.headingDeg > 0 ? 1 : 0;
+      sectorSvg = `<path d="M ${e.sx.toFixed(1)} ${e.sy.toFixed(1)} L ${startX.toFixed(1)} ${startY.toFixed(1)} A ${rSec} ${rSec} 0 0 ${sweep} ${endX.toFixed(1)} ${endY.toFixed(1)} Z" fill="#f97316" opacity="0.22" pointer-events="none" />`;
+    }
+    const degLabel =
+      e.res.headingDeg !== null && Math.abs(e.res.headingDeg) >= 2 && selectedRes.circuitActive
+        ? `${Math.abs(e.res.headingDeg).toFixed(0)}°`
+        : '';
+    const fullLabel = compassList.length > 1 ? `${e.tag}${degLabel ? ' ' + degLabel : ''}` : degLabel;
+    return `
+      <g>
+        ${renderCompass(e.sx, e.sy, e.radius, e.angleSvgDeg, {
+          zeroField: e.res.compassIndeterminate,
+          turningDir: e.comp.turningDir || 0,
+          selected: e.isSelected && compassList.length > 1,
+          label: fullLabel,
+          showRose: compassList.length <= 2,
+        })}
+        ${sectorSvg}
+      </g>
+    `;
+  };
 
   const belowCompassesSvg = compEntries.filter((e) => e.comp.placement === 'below').map(renderCompEntry).join('');
   const aboveCompassesSvg = compEntries.filter((e) => e.comp.placement === 'above').map(renderCompEntry).join('');
@@ -641,7 +665,8 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
   const showHand = state.viewOpts.showRightHandAid;
   const cx = 420;
   const cy = 225;
-  const radii = [56, 100, 146, 190];
+  const allRadii = [54, 98, 144, 188];
+  const radii = allRadii.slice(0, Math.min(4, Math.max(2, cfg.wireCells + 1)));
 
   const baseRes = evaluateStraightWire({
     viewMode: 'cross-section',
@@ -1080,6 +1105,7 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
     ${renderCurrentFlowPath(wireD, sol.active, lab.progress.flowPhase, {
       showElectron: showE,
       reverse: cfg.solPolarity < 0,
+      speedScale: Math.max(1, cfg.solCells),
     })}
 
     <rect x="${(cx - lenPx / 2 - 4).toFixed(1)}" y="${cy - radPx + 4}" width="${(lenPx + 8).toFixed(1)}" height="${(radPx - 4) * 2}" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" opacity="0.8" />

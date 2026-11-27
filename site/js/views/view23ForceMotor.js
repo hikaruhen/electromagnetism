@@ -8,6 +8,12 @@ import {
 import { FORCE_MOTOR_CONSTANTS as FMC, STATUS } from '../physics/constants.js';
 import { MAX_HANDS } from '../state/store.js';
 import {
+  render3DFieldLines,
+  render3DSplitRingAssembly,
+  render3DStatorMagnet,
+  render3DWoundCoil,
+} from '../ui/coil3d.js';
+import {
   createRightHandHitTarget,
   renderAddHandPill,
   renderFloatingRightHandOpenPalm,
@@ -15,26 +21,19 @@ import {
 import {
   renderBattery,
   renderCurrentFlowPath,
-  renderOutInSymbol,
   renderSwitch,
   svgDefs,
 } from '../ui/svgPrimitives.js';
 
 /**
- * Render 3/4 oblique Horseshoe Magnet (馬蹄形磁鐵) cleanly split into:
- *   - backAndLower: drawn BEHIND & UNDER the rails and movable copper rod
- *   - fieldArrows:  vertical (or parallel) B lines passing through the gap
- *   - upperJaw:     drawn ABOVE the rails so the copper rod visibly passes INSIDE the horseshoe jaws!
+ * Render 3/4 oblique Horseshoe Magnet (馬蹄形磁鐵) split into back/lower, field arrows, and upper jaw.
  */
 function buildHorseshoeMagnetLayers(cx, cy, fieldMode) {
   if (fieldMode === 'parallel') {
-    // Horseshoe magnet rotated sideways (flat) so B runs back->front PARALLEL to the short copper rod!
     const backAndLower = `
       <g filter="url(#soft-shadow)">
-        <!-- Back S pole arm behind back rail -->
         <path d="M ${cx - 32} ${cy - 68} L ${cx + 58} ${cy - 68} L ${cx + 46} ${cy - 44} L ${cx - 44} ${cy - 44} Z" fill="#2563eb" stroke="#0f172a" stroke-width="1.7" stroke-linejoin="round" />
         <text x="${cx + 8}" y="${cy - 51}" text-anchor="middle" font-size="15" font-weight="800" fill="#ffffff">S（後）</text>
-        <!-- Curved side U-yoke connecting back S to front N along the right -->
         <path d="M ${cx + 54} ${cy - 66} C ${cx + 104} ${cy - 66}, ${cx + 104} ${cy + 74}, ${cx + 22} ${cy + 74} L ${cx + 10} ${cy + 50} C ${cx + 72} ${cy + 50}, ${cx + 72} ${cy - 44}, ${cx + 44} ${cy - 44} Z" fill="#64748b" stroke="#0f172a" stroke-width="1.6" />
       </g>
     `;
@@ -46,7 +45,6 @@ function buildHorseshoeMagnetLayers(cx, cy, fieldMode) {
     `;
     const upperJaw = `
       <g filter="url(#soft-shadow)">
-        <!-- Front N pole arm in front of front rail -->
         <path d="M ${cx - 64} ${cy + 52} L ${cx + 26} ${cy + 52} L ${cx + 14} ${cy + 78} L ${cx - 76} ${cy + 78} Z" fill="#dc2626" stroke="#0f172a" stroke-width="1.7" stroke-linejoin="round" />
         <text x="${cx - 24}" y="${cy + 70}" text-anchor="middle" font-size="15" font-weight="800" fill="#ffffff">N（前）</text>
       </g>
@@ -54,9 +52,6 @@ function buildHorseshoeMagnetLayers(cx, cy, fieldMode) {
     return { backAndLower, fieldArrows, upperJaw };
   }
 
-  // Vertical Horseshoe Magnet straddling the parallel rails!
-  //   'up'   => Lower pole N (red), Upper pole S (blue) => B points UP (↑)
-  //   'down' => Upper pole N (red), Lower pole S (blue) => B points DOWN (↓)
   const isUp = fieldMode === 'up';
   const topCol = isUp ? '#2563eb' : '#dc2626';
   const topDark = isUp ? '#1d4ed8' : '#b91c1c';
@@ -65,17 +60,15 @@ function buildHorseshoeMagnetLayers(cx, cy, fieldMode) {
   const topLbl = isUp ? 'S' : 'N';
   const botLbl = isUp ? 'N' : 'S';
 
-  const topY = cy - 110; // Upper jaw sits cleanly above back rail (cy - 36)
-  const botY = cy + 68;  // Lower jaw sits cleanly below front rail (cy + 36)
+  const topY = cy - 110;
+  const botY = cy + 68;
 
   const backAndLower = `
     <g filter="url(#soft-shadow)">
-      <!-- Curved U-shaped back yoke behind the rails (split top/bottom red-blue) -->
       <path d="M ${cx - 48} ${topY + 12} C ${cx - 108} ${topY + 12}, ${cx - 112} ${cy - 4}, ${cx - 110} ${cy - 2} L ${cx - 78} ${cy - 2} C ${cx - 80} ${cy - 6}, ${cx - 76} ${topY + 38}, ${cx - 48} ${topY + 38} Z" fill="${topDark}" stroke="#0f172a" stroke-width="1.6" />
       <path d="M ${cx - 110} ${cy - 2} C ${cx - 112} ${cy + 30}, ${cx - 108} ${botY + 30}, ${cx - 48} ${botY + 30} L ${cx - 48} ${botY + 4} C ${cx - 76} ${botY + 4}, ${cx - 80} ${cy + 14}, ${cx - 78} ${cy - 2} Z" fill="${botDark}" stroke="#0f172a" stroke-width="1.6" />
       <line x1="${cx - 110}" y1="${cy - 2}" x2="${cx - 78}" y2="${cy - 2}" stroke="#ffffff" stroke-width="1.8" opacity="0.7" />
 
-      <!-- Lower Jaw (3D slab under the rails) -->
       <polygon points="${cx - 56},${botY + 4} ${cx + 74},${botY + 4} ${cx + 56},${botY + 28} ${cx - 74},${botY + 28}" fill="${botCol}" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round" />
       <polygon points="${cx - 74},${botY + 28} ${cx + 56},${botY + 28} ${cx + 56},${botY + 44} ${cx - 74},${botY + 44}" fill="${botDark}" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round" />
       <polygon points="${cx + 56},${botY + 28} ${cx + 74},${botY + 4} ${cx + 74},${botY + 20} ${cx + 56},${botY + 44}" fill="${botDark}" stroke="#0f172a" stroke-width="1.5" stroke-linejoin="round" />
@@ -96,7 +89,6 @@ function buildHorseshoeMagnetLayers(cx, cy, fieldMode) {
 
   const upperJaw = `
     <g filter="url(#soft-shadow)">
-      <!-- Upper Jaw (3D slab cleanly straddling ABOVE the rails!) -->
       <polygon points="${cx - 42},${topY} ${cx + 88},${topY} ${cx + 70},${topY + 24} ${cx - 60},${topY + 24}" fill="${topCol}" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round" />
       <polygon points="${cx - 60},${topY + 24} ${cx + 70},${topY + 24} ${cx + 70},${topY + 40} ${cx - 60},${topY + 40}" fill="${topDark}" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round" />
       <polygon points="${cx + 70},${topY + 24} ${cx + 88},${topY} ${cx + 88},${topY + 16} ${cx + 70},${topY + 40}" fill="${topDark}" stroke="#0f172a" stroke-width="1.5" stroke-linejoin="round" />
@@ -124,16 +116,16 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     prog
   );
 
-  // 3/4 Oblique Parallel Rails Geometry
+  // 3/4 Oblique Fixed Parallel Rails Geometry
   const railCenterX = 434;
   const railCenterY = 228;
   const backRailY = 192;
   const frontRailY = 264;
-  const skewHalfX = 24; // back rail shifted +24 right, front rail shifted -24 left
+  const skewHalfX = 24;
   const railHalfSpan = 186;
   const travelHalfPx = 152;
 
-  const t = prog.rodX / FMC.RAIL_LIMIT_X; // -1 .. +1
+  const t = prog.rodX / FMC.RAIL_LIMIT_X;
   const rodBackX = railCenterX + skewHalfX + t * travelHalfPx;
   const rodFrontX = railCenterX - skewHalfX + t * travelHalfPx;
   const rodMidX = (rodBackX + rodFrontX) / 2;
@@ -144,17 +136,21 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
   const swX = 184;
   const swY = 368;
 
+  // FIXED full-length supporting rails (NEVER shorten or change length!)
   const backLeftX = railCenterX + skewHalfX - railHalfSpan;
   const backRightX = railCenterX + skewHalfX + railHalfSpan;
   const frontLeftX = railCenterX - skewHalfX - railHalfSpan;
   const frontRightX = railCenterX - skewHalfX + railHalfSpan;
 
-  // Circuit path: battery -> back rail -> moving short oblique copper rod -> front rail -> switch -> battery
-  const circuitD = `M ${battX} ${battY - 46} L ${battX} ${backRailY} L ${rodBackX.toFixed(1)} ${backRailY} L ${rodFrontX.toFixed(1)} ${frontRailY} L ${frontLeftX} ${frontRailY} L ${swX + 20} ${frontRailY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L ${battX} ${swY} L ${battX} ${battY + 46}`;
+  // FIXED external copper leads connecting ONLY to the fixed left rail terminal posts!
+  const fixedLeadsD = `M ${battX} ${battY - 46} L ${battX} ${backRailY} L ${backLeftX} ${backRailY} M ${frontLeftX} ${frontRailY} L ${swX + 20} ${frontRailY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L ${battX} ${swY} L ${battX} ${battY + 46}`;
+
+  // Animated green current-flow path ONLY (no dark wire stroke — so the full-length fixed rails NEVER appear to shrink!)
+  const activeFlowD = `M ${battX} ${battY - 46} L ${battX} ${backRailY} L ${rodBackX.toFixed(1)} ${backRailY} L ${rodFrontX.toFixed(1)} ${frontRailY} L ${frontLeftX} ${frontRailY} L ${swX + 20} ${frontRailY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L ${battX} ${swY} L ${battX} ${battY + 46}`;
 
   const magnetLayers = buildHorseshoeMagnetLayers(railCenterX, railCenterY, cfg.railFieldMode);
 
-  // Dynamic motion trail behind the moving copper rod so sliding animation is unmistakable!
+  // Dynamic motion trail behind the movable copper rod
   let motionTrailSvg = '';
   const speed = Math.abs(prog.rodVx || 0);
   if (Math.abs(prog.rodX) > 0.08 || speed > 0.12) {
@@ -168,20 +164,29 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
   // Attached live vectors on the moving short copper rod
   let vectorsSvg = '';
   if (evalRes.currentMag > 0) {
-    // Parallel to 3/4 rod: back->front is (-dx, +dy) ↙; front->back is (+dx, -dy) ↗
+    // 100% collinear with exact copper rod vector (rodBack -> rodFront), offset perpendicularly by +19px
+    const rdx = rodFrontX - rodBackX;
+    const rdy = frontRailY - backRailY;
+    const rLen = Math.hypot(rdx, rdy);
+    const nx = rdy / rLen;  // perpendicular pointing right-down
+    const ny = -rdx / rLen;
+    const off = 19;
     const iFront = cfg.railCurrentPolarity < 0;
-    const ix1 = (iFront ? rodBackX : rodFrontX) + 16;
-    const iy1 = (iFront ? backRailY + 12 : frontRailY - 12);
-    const ix2 = (iFront ? rodFrontX : rodBackX) + 16;
-    const iy2 = (iFront ? frontRailY - 12 : backRailY + 12);
+    const p0 = iFront ? 0.14 : 0.86;
+    const p1 = iFront ? 0.86 : 0.14;
+    const ix1 = rodBackX + rdx * p0 + nx * off;
+    const iy1 = backRailY + rdy * p0 + ny * off;
+    const ix2 = rodBackX + rdx * p1 + nx * off;
+    const iy2 = backRailY + rdy * p1 + ny * off;
     vectorsSvg += `
-      <line x1="${ix1.toFixed(1)}" y1="${iy1}" x2="${ix2.toFixed(1)}" y2="${iy2}" stroke="#059669" stroke-width="3.4" marker-end="url(#arrow-i)" />
-      <text x="${((ix1 + ix2) / 2 + 14).toFixed(1)}" y="${(rodMidY + 4).toFixed(1)}" font-size="13.5" font-weight="800" fill="#059669">I</text>
+      <line data-rod-current-arrow="true" x1="${ix1.toFixed(1)}" y1="${iy1.toFixed(1)}" x2="${ix2.toFixed(1)}" y2="${iy2.toFixed(1)}" stroke="#059669" stroke-width="3.4" stroke-linecap="round" marker-end="url(#arrow-i)" />
+      <text x="${((ix1 + ix2) / 2 + 13).toFixed(1)}" y="${((iy1 + iy2) / 2 + 4).toFixed(1)}" font-size="13.5" font-weight="800" fill="#059669">I</text>
     `;
   }
 
   if (evalRes.forceMag > 0) {
-    const fLen = clamp(36 + evalRes.forceMag * 10, 50, 118);
+    // Distinct battery scaling: 1 cell≈46px, 2 cells≈80px, 3 cells≈114px
+    const fLen = clamp(12 + evalRes.forceMag * 13, 44, 118);
     const fx2 = rodMidX + evalRes.forceDirX * fLen;
     vectorsSvg += `
       <line x1="${rodMidX.toFixed(1)}" y1="${rodMidY}" x2="${fx2.toFixed(1)}" y2="${rodMidY}" stroke="#ea580c" stroke-width="5.2" stroke-linecap="round" marker-end="url(#arrow-f)" />
@@ -207,6 +212,12 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
   const addHandX = 18;
   const addHandY = 16;
 
+  // Insulating support posts for the fixed full-length rails
+  const postSvg = (px, py) => `
+    <rect x="${px - 5}" y="${py - 2}" width="10" height="16" rx="3" fill="#475569" stroke="#0f172a" stroke-width="1.2" />
+    <circle cx="${px}" cy="${py}" r="5.5" fill="#92400e" stroke="#451a03" stroke-width="1.4" />
+  `;
+
   svgEl.innerHTML = `
     ${svgDefs()}
     ${renderAddHandPill(addHandX, addHandY, handsList.length, MAX_HANDS)}
@@ -224,29 +235,40 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     <!-- Sliding motion trail -->
     ${motionTrailSvg}
 
-    <!-- Parallel 3/4 copper rails + end bumpers -->
-    <line x1="${backLeftX}" y1="${backRailY}" x2="${backRightX}" y2="${backRailY}" stroke="url(#copper-grad)" stroke-width="8" stroke-linecap="round" />
-    <line x1="${frontLeftX}" y1="${frontRailY}" x2="${frontRightX}" y2="${frontRailY}" stroke="url(#copper-grad)" stroke-width="8" stroke-linecap="round" />
-    <circle cx="${backLeftX}" cy="${backRailY}" r="5" fill="#78350f" />
-    <circle cx="${backRightX}" cy="${backRailY}" r="5" fill="#78350f" />
-    <circle cx="${frontLeftX}" cy="${frontRailY}" r="5" fill="#78350f" />
-    <circle cx="${frontRightX}" cy="${frontRailY}" r="5" fill="#78350f" />
+    <!-- FIXED external leads connecting strictly to fixed left rail posts -->
+    <path d="${fixedLeadsD}" fill="none" stroke="#92400e" stroke-width="4.2" stroke-linejoin="round" />
 
-    <!-- Circuit leads + animated current flow -->
-    <path d="${circuitD}" fill="none" stroke="#b45309" stroke-width="3.8" stroke-linejoin="round" />
-    ${renderCurrentFlowPath(circuitD, evalRes.currentMag > 0, prog.flowPhase, {
+    <!-- FIXED Full-Length Parallel Copper Supporting Rails (NEVER shrink or shorten!) -->
+    <g>
+      <line data-fixed-rail="back" x1="${backLeftX}" y1="${backRailY}" x2="${backRightX}" y2="${backRailY}" stroke="#78350f" stroke-width="11" stroke-linecap="round" />
+      <line x1="${backLeftX}" y1="${backRailY}" x2="${backRightX}" y2="${backRailY}" stroke="url(#copper-grad)" stroke-width="7.2" stroke-linecap="round" />
+      <line x1="${backLeftX + 2}" y1="${backRailY - 1.5}" x2="${backRightX - 2}" y2="${backRailY - 1.5}" stroke="#fef3c7" stroke-width="1.5" opacity="0.6" />
+
+      <line data-fixed-rail="front" x1="${frontLeftX}" y1="${frontRailY}" x2="${frontRightX}" y2="${frontRailY}" stroke="#78350f" stroke-width="11" stroke-linecap="round" />
+      <line x1="${frontLeftX}" y1="${frontRailY}" x2="${frontRightX}" y2="${frontRailY}" stroke="url(#copper-grad)" stroke-width="7.2" stroke-linecap="round" />
+      <line x1="${frontLeftX + 2}" y1="${frontRailY - 1.5}" x2="${frontRightX - 2}" y2="${frontRailY - 1.5}" stroke="#fef3c7" stroke-width="1.5" opacity="0.6" />
+
+      ${postSvg(backLeftX, backRailY)}
+      ${postSvg(backRightX, backRailY)}
+      ${postSvg(frontLeftX, frontRailY)}
+      ${postSvg(frontRightX, frontRailY)}
+    </g>
+
+    <!-- Animated current flow dashes ONLY along closed path through the movable rod -->
+    ${renderCurrentFlowPath(activeFlowD, evalRes.currentMag > 0, prog.flowPhase, {
       showElectron: showE,
       reverse: cfg.railCurrentPolarity > 0,
+      speedScale: Math.max(1, cfg.railCells),
     })}
 
     <!-- B field arrows inside horseshoe magnet gap -->
     ${magnetLayers.fieldArrows}
 
-    <!-- Movable Short Copper Rod (3/4 oblique bar sliding smoothly Left <-> Right) -->
+    <!-- Movable Short Copper Rod sliding smoothly across the fixed rails -->
     <g filter="url(#soft-shadow)">
-      <line x1="${(rodBackX + 5).toFixed(1)}" y1="${backRailY - 9}" x2="${(rodFrontX - 5).toFixed(1)}" y2="${frontRailY + 9}" stroke="#78350f" stroke-width="14" stroke-linecap="round" />
+      <line data-movable-rod="true" x1="${(rodBackX + 5).toFixed(1)}" y1="${backRailY - 9}" x2="${(rodFrontX - 5).toFixed(1)}" y2="${frontRailY + 9}" stroke="#78350f" stroke-width="14" stroke-linecap="round" />
       <line x1="${(rodBackX + 5).toFixed(1)}" y1="${backRailY - 9}" x2="${(rodFrontX - 5).toFixed(1)}" y2="${frontRailY + 9}" stroke="url(#copper-grad)" stroke-width="10.5" stroke-linecap="round" />
-      <line x1="${(rodBackX + 4).toFixed(1)}" y1="${backRailY - 8}" x2="${(rodFrontX - 4).toFixed(1)}" y2="${frontRailY + 8}" stroke="#fef3c7" stroke-width="2" stroke-linecap="round" opacity="0.65" />
+      <line x1="${(rodBackX + 4).toFixed(1)}" y1="${backRailY - 8}" x2="${(rodFrontX - 4).toFixed(1)}" y2="${frontRailY + 8}" stroke="#fef3c7" stroke-width="2" stroke-linecap="round" opacity="0.7" />
     </g>
 
     <!-- Horseshoe Magnet: Upper Jaw straddling cleanly ABOVE the rails -->
@@ -272,7 +294,7 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
 
     ${handsSvg}
 
-    <text x="16" y="446" font-size="11.5" fill="#64748b">點開關立即受力滑動；點馬蹄形磁鐵或電池反轉方向，可新增多隻右手拖至短銅線對照</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">點開關立即沿固定導軌滑動；點電池調整顆數比較受力大小，點馬蹄形磁鐵反轉磁場</text>
   `;
 
   const targets = [
@@ -292,16 +314,13 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
         const willClose = !store.getState().labs['2-3'].config.railSwitchClosed;
         store.update((s) => {
           s.labs['2-3'].config.railSwitchClosed = willClose;
-          if (willClose) {
-            // Auto-start smooth sliding animation when user closes the circuit switch!
-            s.playIntent.playing = true;
-          }
+          if (willClose) s.playIntent.playing = true;
         });
       },
     },
     {
       id: 'r23-battery',
-      label: '電池座（點擊反接電流或調顆數）',
+      label: '電池座（點擊反接電流或調顆數比較受力大小）',
       svgRect: { x: battX - 30, y: battY - 52, width: 60, height: 104 },
       zIndex: 5,
       onTap: (el) => {
@@ -328,7 +347,7 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
                 ],
               },
               {
-                label: '電池顆數',
+                label: '串聯電池顆數（受力 F ∝ I）',
                 options: [0, 1, 2, 3].map((n) => ({
                   text: `${n} 顆`,
                   active: c.railCells === n,
@@ -385,7 +404,7 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     },
     {
       id: 'r23-rod',
-      label: '短銅線（左右拖曳調整位置，點擊歸回中央）',
+      label: '活動短銅線（左右拖曳調整位置，點擊歸回中央）',
       svgRect: { x: rodMidX - 30, y: backRailY - 10, width: 60, height: frontRailY - backRailY + 20 },
       zIndex: 6,
       draggable: true,
@@ -460,6 +479,7 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
   const cfg = lab.config;
   const prog = lab.progress;
   const showForces = state.viewOpts.showMotorForces;
+  const showE = state.viewOpts.showElectronFlow;
 
   const ev = evaluateDcMotor(
     {
@@ -471,121 +491,85 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     { angleRad: prog.motorAngleRad, omega: prog.motorOmega }
   );
 
-  const cx = 420;
-  const cy = 205;
-  const armR = 98;
+  const cx = 376;
+  const cy = 192;
 
   const leftIsS = cfg.motorMagnet === 'S-N';
-  const leftFill = leftIsS ? '#2563eb' : '#dc2626';
-  const rightFill = leftIsS ? '#dc2626' : '#2563eb';
   const leftPole = leftIsS ? 'S' : 'N';
   const rightPole = leftIsS ? 'N' : 'S';
 
-  let bLines = '';
-  const bX1 = leftIsS ? cx + 150 : cx - 150;
-  const bX2 = leftIsS ? cx - 150 : cx + 150;
-  for (const dy of [-52, 0, 52]) {
-    bLines += `<line x1="${bX1}" y1="${cy + dy}" x2="${bX2}" y2="${cy + dy}" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrow-b)" opacity="0.55" />`;
-  }
+  const leftMagnetSvg = render3DStatorMagnet('left', leftPole, cx, cy, { xOffset: 146, halfW: 34, halfH: 66, halfZ: 54 });
+  const rightMagnetSvg = render3DStatorMagnet('right', rightPole, cx, cy, { xOffset: 146, halfW: 34, halfH: 66, halfZ: 54 });
+  const fieldLinesSvg = render3DFieldLines(cx, cy, ev.bX, { xSpan: 104, ys: [-38, 0, 38], zs: [-24, 24] });
 
-  const ax = cx + ev.armAPos.x * armR;
-  const ay = cy - ev.armAPos.y * armR;
-  const bx = cx + ev.armBPos.x * armR;
-  const by = cy - ev.armBPos.y * armR;
+  const coil3d = render3DWoundCoil({
+    cx,
+    cy,
+    angleRad: ev.angleRad,
+    radius: 68,
+    halfDepth: 50,
+    visualTurns: 4,
+    armACurrentIntoPage: ev.armACurrentIntoPage,
+    armAFy: ev.armAFy,
+    showForces,
+    showCrank: false,
+    highlightDragArm: true,
+  });
 
-  const commR = 30;
-  const rotSvgDeg = -(ev.angleRad * 180) / Math.PI;
-  const gapDeg = FMC.MOTOR_GAP_DEG;
-  const arcPath = (startDeg, endDeg) => {
-    const r1 = (startDeg * Math.PI) / 180;
-    const r2 = (endDeg * Math.PI) / 180;
-    const x1 = commR * Math.cos(r1);
-    const y1 = commR * Math.sin(r1);
-    const x2 = commR * Math.cos(r2);
-    const y2 = commR * Math.sin(r2);
-    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${commR} ${commR} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-  };
+  const ringAsm = render3DSplitRingAssembly({
+    cx,
+    cy,
+    angleRad: ev.angleRad,
+    zRing: 82,
+    ringR: 22,
+    gapDeg: FMC.MOTOR_GAP_DEG,
+  });
 
-  let forceArrows = '';
-  if (showForces && Math.abs(ev.armAFy) > 0.01) {
-    const len = 54;
-    const aDy = -Math.sign(ev.armAFy) * len;
-    const bDy = -Math.sign(ev.armBFy) * len;
-    forceArrows = `
-      <line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${(ay + aDy).toFixed(1)}" stroke="#ea580c" stroke-width="4" marker-end="url(#arrow-f)" />
-      <text x="${(ax + 14).toFixed(1)}" y="${(ay + aDy * 0.6).toFixed(1)}" font-size="13" font-weight="800" fill="#ea580c">F</text>
-      <line x1="${bx.toFixed(1)}" y1="${by.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${(by + bDy).toFixed(1)}" stroke="#ea580c" stroke-width="4" marker-end="url(#arrow-f)" />
-      <text x="${(bx + 14).toFixed(1)}" y="${(by + bDy * 0.6).toFixed(1)}" font-size="13" font-weight="800" fill="#ea580c">F</text>
-    `;
-  }
-
-  const armASym =
-    ev.armACurrentIntoPage === 0
-      ? `<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="15" fill="#fff7ed" stroke="#ea580c" stroke-width="2.5" />
-         <text x="${ax.toFixed(1)}" y="${(ay + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="#c2410c">A</text>`
-      : `${renderOutInSymbol(ax, ay, 15, ev.armACurrentIntoPage > 0 ? 'in' : 'out', '#059669')}
-         <text x="${(ax + 20).toFixed(1)}" y="${(ay - 12).toFixed(1)}" font-size="11.5" font-weight="800" fill="#c2410c">邊A</text>`;
-
-  const armBSym =
-    ev.armBCurrentIntoPage === 0
-      ? `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="15" fill="#f0fdfa" stroke="#0f766e" stroke-width="2.5" />
-         <text x="${bx.toFixed(1)}" y="${(by + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="#0f766e">B</text>`
-      : `${renderOutInSymbol(bx, by, 15, ev.armBCurrentIntoPage > 0 ? 'in' : 'out', '#059669')}
-         <text x="${(bx + 20).toFixed(1)}" y="${(by - 12).toFixed(1)}" font-size="11.5" font-weight="800" fill="#0f766e">邊B</text>`;
-
-  const battX = cx - 65;
+  const battX = 290;
   const battY = 382;
-  const swX = cx + 85;
+  const swX = 448;
   const swY = 382;
+
+  const circuitD = `M ${battX + 46} ${battY} L ${swX - 20} ${swY} M ${swX + 20} ${swY} L ${ringAsm.rightBrush.x.toFixed(1)} ${swY} L ${ringAsm.rightBrush.x.toFixed(1)} ${ringAsm.rightBrush.y.toFixed(1)} M ${ringAsm.leftBrush.x.toFixed(1)} ${ringAsm.leftBrush.y.toFixed(1)} L ${ringAsm.leftBrush.x.toFixed(1)} ${battY} L ${battX - 46} ${battY}`;
+  const circuitActive = cfg.motorSwitchClosed && cfg.motorCells > 0 && !ev.inGap;
 
   svgEl.innerHTML = `
     ${svgDefs()}
-    <g filter="url(#soft-shadow)">
-      <rect x="${cx - 245}" y="${cy - 86}" width="78" height="172" rx="10" fill="${leftFill}" stroke="#0f172a" stroke-width="1.8" />
-      <text x="${cx - 206}" y="${cy + 10}" text-anchor="middle" font-size="28" font-weight="800" fill="#fff">${leftPole}</text>
-      <rect x="${cx + 167}" y="${cy - 86}" width="78" height="172" rx="10" fill="${rightFill}" stroke="#0f172a" stroke-width="1.8" />
-      <text x="${cx + 206}" y="${cy + 10}" text-anchor="middle" font-size="28" font-weight="800" fill="#fff">${rightPole}</text>
-      <text x="${cx - 206}" y="${cy - 96}" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">場磁鐵</text>
-    </g>
+    <!-- 3D Stator Magnets + Field Lines + Multi-Turn Wound Rectangular Coil + 3D Split-Ring Commutator -->
+    ${leftMagnetSvg}
+    ${fieldLinesSvg}
+    ${coil3d.svg}
+    ${rightMagnetSvg}
+    ${ringAsm.svg}
 
-    ${bLines}
+    <text x="${cx - 165}" y="${cy - 86}" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">立體場磁鐵</text>
+    <text x="${ringAsm.ringCenter.x.toFixed(1)}" y="${(ringAsm.ringCenter.y + 42).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#475569">半圓形集電環</text>
 
-    <line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="#f59e0b" stroke-width="9" stroke-linecap="round" />
-
-    <g transform="translate(${cx}, ${cy}) rotate(${rotSvgDeg.toFixed(1)})">
-      <path d="${arcPath(-90 + gapDeg, 90 - gapDeg)}" fill="none" stroke="#ea580c" stroke-width="8" stroke-linecap="butt" />
-      <path d="${arcPath(90 + gapDeg, 270 - gapDeg)}" fill="none" stroke="#0d9488" stroke-width="8" stroke-linecap="butt" />
-      <circle cx="0" cy="0" r="8" fill="#475569" />
-    </g>
-
-    <rect x="${cx - commR - 18}" y="${cy - 8}" width="15" height="16" rx="2" fill="#334155" stroke="#0f172a" stroke-width="1.2" />
-    <rect x="${cx + commR + 3}" y="${cy - 8}" width="15" height="16" rx="2" fill="#334155" stroke="#0f172a" stroke-width="1.2" />
-    <text x="${cx - commR - 10}" y="${cy + 24}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">電刷</text>
-    <text x="${cx + commR + 10}" y="${cy + 24}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">電刷</text>
-
-    <path d="M ${cx - commR - 18} ${cy} L ${cx - commR - 36} ${cy} L ${cx - commR - 36} ${battY} L ${battX - 46} ${battY}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linejoin="round" />
-    <path d="M ${cx + commR + 18} ${cy} L ${cx + commR + 36} ${cy} L ${cx + commR + 36} ${swY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L ${battX + 46} ${battY}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linejoin="round" />
-
-    ${armASym}
-    ${armBSym}
-    ${forceArrows}
+    <!-- Brush leads to Battery & Switch -->
+    <path d="${circuitD}" fill="none" stroke="#475569" stroke-width="3.6" stroke-linejoin="round" />
+    ${renderCurrentFlowPath(circuitD, circuitActive, prog.flowPhase, {
+      showElectron: showE,
+      reverse: cfg.motorPolarity < 0,
+      speedScale: Math.max(1, cfg.motorCells),
+    })}
 
     ${renderBattery(battX, battY, cfg.motorCells, cfg.motorPolarity, { label: `直流電源 (${cfg.motorCells}顆)` })}
     ${renderSwitch(swX, swY, cfg.motorSwitchClosed)}
 
-    <g transform="translate(686, 48)">
-      <rect x="0" y="0" width="178" height="186" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
-      <text x="12" y="24" font-size="13" font-weight="700" fill="#0f172a">直流電動機狀態</text>
+    <!-- Status / Angle Readout Card -->
+    <g transform="translate(674, 34)">
+      <rect x="0" y="0" width="188" height="196" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+      <text x="12" y="24" font-size="13" font-weight="700" fill="#0f172a">立體直流電動機狀態</text>
       <text x="12" y="48" font-size="12" fill="#334155">線圈角度：${ev.angleDeg.toFixed(0)}°</text>
       <text x="12" y="70" font-size="12" fill="#334155">角速度 ω：${ev.omega.toFixed(2)} rad/s</text>
       <text x="12" y="92" font-size="12" fill="#059669">集電環：${ev.inGap ? '位於 90° 斷口' : ev.commutatorState === 'commutated' ? '已換向（電流反轉）' : '正向接觸'}</text>
       <text x="12" y="114" font-size="12" fill="#7c3aed">磁力矩 τ：${ev.torque.toFixed(2)}</text>
-      <text x="12" y="140" font-size="11.5" fill="#475569">⊙ 電流出紙面</text>
-      <text x="12" y="158" font-size="11.5" fill="#475569">⊗ 電流入紙面</text>
-      <text x="12" y="176" font-size="11" fill="#64748b">拖曳線圈可測 0°／90° 位置</text>
+      <text x="12" y="138" font-size="11.5" fill="#475569">電源顆數：${cfg.motorCells} 顆（影響轉速）</text>
+      <text x="12" y="160" font-size="11.5" fill="#ea580c">● 邊A（橘線）可拖曳旋轉</text>
+      <text x="12" y="180" font-size="11" fill="#64748b">● 邊B（青線）隨換向反轉電流</text>
     </g>
 
-    <text x="16" y="446" font-size="11.5" fill="#64748b">點開關後按播放；拖動電樞可測 90° 斷口，點場磁鐵或電源反轉轉向</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">點開關後按播放；拖曳立體繞線圈邊 A 可測 90° 斷口，點電池調顆數比較轉速</text>
   `;
 
   hitLayer.setTargets([
@@ -598,7 +582,7 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     },
     {
       id: 'm23-battery',
-      label: '直流電源（點擊反接正負極或調顆數）',
+      label: '直流電源（點擊反接正負極或調顆數比較轉速）',
       svgRect: { x: battX - 52, y: battY - 26, width: 104, height: 52 },
       zIndex: 5,
       onTap: (el) => {
@@ -625,7 +609,7 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
                 ],
               },
               {
-                label: '電池顆數',
+                label: '串聯電池顆數（力矩與轉速）',
                 options: [0, 1, 2, 3].map((n) => ({
                   text: `${n} 顆`,
                   active: c.motorCells === n,
@@ -641,7 +625,7 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     {
       id: 'm23-magnet',
       label: '場磁鐵（點擊互換 N／S 極）',
-      svgRect: { x: cx - 245, y: cy - 86, width: 78, height: 172 },
+      svgRect: { x: cx - 210, y: cy - 78, width: 92, height: 156 },
       zIndex: 3,
       onTap: () =>
         store.update((s) => {
@@ -650,8 +634,8 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     },
     {
       id: 'm23-armature',
-      label: '電樞線圈（拖曳旋轉角度，或點擊跳至 0° 水平／90° 垂直斷口）',
-      svgRect: { x: ax - 26, y: ay - 26, width: 52, height: 52 },
+      label: '立體繞線圈電樞（拖曳旋轉角度，或點擊跳至 0° 水平／90° 垂直斷口）',
+      svgRect: { x: coil3d.armAMid.x - 28, y: coil3d.armAMid.y - 28, width: 56, height: 56 },
       zIndex: 6,
       draggable: true,
       onDragStart: () => ({ angleRad: prog.motorAngleRad }),
@@ -770,8 +754,8 @@ export const view23ForceMotor = {
   infoHtml: `
     <h3>電流與磁場的交互作用</h3>
     <ul>
-      <li><strong>馬蹄形磁鐵與右手開掌定則</strong>：馬蹄形磁鐵在上下磁極間建立均勻垂直磁場 <code>B</code>，右手四指指 <code>B</code>、拇指指電流 <code>I</code>，掌心向外即為短銅線受磁力 <code>F</code> 滑動方向；電流與磁場平行（<code>I ∥ B</code>）時不受力。</li>
-      <li><strong>直流電動機</strong>：由場磁鐵、電樞、半圓形集電環（換向器）與電刷組成，將電能轉為動能。線圈每轉半圈，集電環換接電刷使線圈內電流反轉，靠慣性跨過 <code>90°</code> 垂直斷口後持續同向旋轉。</li>
+      <li><strong>馬蹄形磁鐵與固定導軌</strong>：兩條平行固定銅軌承載活動短銅線，通電後受磁力沿導軌滑動；增加串聯電池顆數會顯著放大電流 <code>I</code> 與受力 <code>F</code>。</li>
+      <li><strong>立體直流電動機</strong>：由立體場磁鐵、多匝繞製矩形電樞線圈、半圓形集電環（換向器）與碳刷組成。線圈每轉半圈換接電刷使電流反轉，靠慣性跨過 <code>90°</code> 垂直斷口持續同向旋轉。</li>
     </ul>
     <div class="drawer-note">電動機預設不強制顯示受力箭頭，可於下方「檢視設定」開啟「電動機顯示受力 F」供進階對照。未建構導線通電溫升與反電動勢。</div>
   `,

@@ -258,15 +258,22 @@ export function renderOutInSymbol(cx, cy, r, mode, color = '#059669') {
  * Render animated/static current flow indicator dashes along an SVG path.
  * When active === false, renders nothing (no fake motion!).
  */
-export function renderCurrentFlowPath(pathD, active, phase, { showElectron = false, reverse = false } = {}) {
+export function renderCurrentFlowPath(
+  pathD,
+  active,
+  phase,
+  { showElectron = false, reverse = false, speedScale = 1 } = {}
+) {
   if (!active) return '';
   const dir = reverse ? 1 : -1;
-  const offset = (phase * dir * 36) % 28;
+  const speed = 28 * Math.max(0.6, speedScale);
+  const offset = (phase * dir * speed) % 28;
+  const sw = Math.min(4.6, 2.7 + (speedScale - 1) * 0.75);
   let out = `
-    <path d="${pathD}" fill="none" stroke="#059669" stroke-width="3.2" stroke-dasharray="10 18" stroke-dashoffset="${offset.toFixed(1)}" stroke-linecap="round" opacity="0.92" />
+    <path d="${pathD}" fill="none" stroke="#059669" stroke-width="${sw.toFixed(1)}" stroke-dasharray="10 18" stroke-dashoffset="${offset.toFixed(1)}" stroke-linecap="round" opacity="0.94" />
   `;
   if (showElectron) {
-    const eOffset = (-phase * dir * 36) % 24;
+    const eOffset = (-phase * dir * speed) % 24;
     out += `
       <path d="${pathD}" fill="none" stroke="#d97706" stroke-width="2.6" stroke-dasharray="4 20" stroke-dashoffset="${eOffset.toFixed(1)}" stroke-linecap="round" opacity="0.95" />
     `;
