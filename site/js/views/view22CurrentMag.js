@@ -3,9 +3,11 @@ import { evaluateStraightWire } from '../physics/straightWire.js';
 import { evaluateSolenoidScene } from '../physics/solenoid.js';
 import { COMPASS_DYNAMICS, stepCompassNeedle } from '../physics/compassDynamics.js';
 import { STATUS } from '../physics/constants.js';
+import { MAX_HANDS } from '../state/store.js';
 import {
   createRightHandHitTarget,
   renderAddCompassPill,
+  renderAddHandPill,
   renderFloatingRightHandCross,
   renderFloatingRightHandGrip,
 } from '../ui/rightHandAid.js';
@@ -21,13 +23,132 @@ import {
 const ORIGIN = { x: 440, y: 225 };
 const SCALE = 44;
 
+// Rectangular tabletop circuit geometry (all 3 test segments: left vertical, top horizontal, bottom horizontal)
+const TABLE_GEO = {
+  wireCenterX: 350,
+  wireCenterY: 225,
+  topY: 86,
+  botY: 365,
+  battX: 610,
+  battY: 225,
+  swX: 545,
+  swY: 365,
+};
+
+/**
+ * Resolve effective wire orientation and current polarity for a given segment of the tabletop loop.
+ * With wirePolarity > 0 (battery '+' at bottom):
+ *   - left vertical  (x=350, y=365->86):  S->N (+y) => orientation 'NS', polarity +1
+ *   - top horizontal (y=86, x=350->610):  W->E (+x) => orientation 'EW', polarity +1
+ *   - bot horizontal (y=365, x=610->350): E->W (-x) => orientation 'EW', polarity -1
+ *   - ew middle wire (y=225, x=200->500): W->E (+x) => orientation 'EW', polarity +1
+ */
+function getSegmentOrientationAndPolarity(cfg, segment) {
+  if (cfg.wireOrientation === 'EW') {
+    return { wireOrientation: 'EW', batteryPolarity: cfg.wirePolarity };
+  }
+  if (segment === 'top') {
+    return { wireOrientation: 'EW', batteryPolarity: cfg.wirePolarity };
+  }
+  if (segment === 'bottom') {
+    return { wireOrientation: 'EW', batteryPolarity: -cfg.wirePolarity };
+  }
+  return { wireOrientation: 'NS', batteryPolarity: cfg.wirePolarity };
+}
+
+function getTableCompassSvgPos(cfg, comp) {
+  if (cfg.wireOrientation === 'EW') {
+    return {
+      x: TABLE_GEO.wireCenterX + clamp(comp.alongPos, -2.0, 2.0) * 62,
+      y: TABLE_GEO.wireCenterY,
+    };
+  }
+  const seg = comp.segment || 'left';
+  if (seg === 'top') {
+    return {
+      x: 480 + clamp(comp.alongPos, -1.45, 1.45) * 68,
+      y: TABLE_GEO.topY,
+    };
+  }
+  if (seg === 'bottom') {
+    return {
+      x: 430 + clamp(comp.alongPos, -1.0, 1.0) * 62,
+      y: TABLE_GEO.botY,
+    };
+  }
+  return {
+    x: TABLE_GEO.wireCenterX,
+    y: TABLE_GEO.wireCenterY - clamp(comp.alongPos, -1.8, 1.8) * 56,
+  };
+}
+
+/**
+ * Map a free 2D SVG drag point onto the nearest straight wire segment (vertical left OR horizontal top/bottom).
+ */
+function snapSvgPointToTableSegment(cfg, svgPt) {
+  if (cfg.wireOrientation === 'EW') {
+    return {
+      segment: 'ew',
+      alongPos: clamp((svgPt.x - TABLE_GEO.wireCenterX) / 62, -2.0, 2.0),
+    };
+  }
+  const distLeft = Math.hypot(svgPt.x - TABLE_GEO.wireCenterX, svgPt.y - clamp(svgPt.y, 118, 332));
+  const distTop = Math.hypot(svgPt.x - clamp(svgPt.x, 382, 578), svgPt.y - TABLE_GEO.topY);
+  const distBot = Math.hypot(svgPt.x - clamp(svgPt.x, 368, 492), svgPt.y - TABLE_GEO.botY);
+
+  if (distTop <= distLeft && distTop <= distBot) {
+    return { segment: 'top', alongPos: clamp((svgPt.x - 480) / 68, -1.45, 1.45) };
+  }
+  if (distBot < distLeft && distBot < distTop) {
+    return { segment: 'bottom', alongPos: clamp((svgPt.x - 430) / 62, -1.0, 1.0) };
+  }
+  return { segment: 'left', alongPos: clamp((TABLE_GEO.wireCenterY - svgPt.y) / 56, -1.8, 1.8) };
+}
+
+/**
+ * Determine right-hand grip rotation (0°, 180°, +90°, -90°) based on which wire segment the hand is closest to!
+ */
+function resolveTableHandGrip(cfg, handPos) {
+  if (cfg.wireOrientation === 'EW') {
+    return {
+      rotDeg: cfg.wirePolarity > 0 ? 90 : -90,
+      snapPos: { x: TABLE_GEO.wireCenterX, y: TABLE_GEO.wireCenterY },
+      isHoriz: true,
+    };
+  }
+  const distLeft = Math.hypot(handPos.x - TABLE_GEO.wireCenterX, handPos.y - clamp(handPos.y, 105, 345));
+  const distTop = Math.hypot(handPos.x - clamp(handPos.x, 360, 595), handPos.y - TABLE_GEO.topY);
+  const distBot = Math.hypot(handPos.x - clamp(handPos.x, 360, 505), handPos.y - TABLE_GEO.botY);
+
+  if (distTop < 110 && distTop <= distLeft && distTop <= distBot) {
+    return {
+      rotDeg: cfg.wirePolarity > 0 ? 90 : -90,
+      snapPos: { x: 480, y: TABLE_GEO.topY },
+      isHoriz: true,
+    };
+  }
+  if (distBot < 105 && distBot < distLeft && distBot < distTop) {
+    return {
+      rotDeg: cfg.wirePolarity > 0 ? -90 : 90,
+      snapPos: { x: 430, y: TABLE_GEO.botY },
+      isHoriz: true,
+    };
+  }
+  return {
+    rotDeg: cfg.wirePolarity > 0 ? 0 : 180,
+    snapPos: { x: TABLE_GEO.wireCenterX, y: TABLE_GEO.wireCenterY },
+    isHoriz: false,
+  };
+}
+
 function evalTableCompass(cfg, comp) {
+  const eff = getSegmentOrientationAndPolarity(cfg, comp.segment || 'left');
   return evaluateStraightWire({
     viewMode: 'tabletop',
     switchClosed: cfg.wireSwitchClosed,
     batteryCells: cfg.wireCells,
-    batteryPolarity: cfg.wirePolarity,
-    wireOrientation: cfg.wireOrientation,
+    batteryPolarity: eff.batteryPolarity,
+    wireOrientation: eff.wireOrientation,
     earthFieldEnabled: cfg.earthFieldEnabled,
     compass: comp,
   });
@@ -42,24 +163,18 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     return renderCrossSectionWire({ state, lab, cfg, svgEl, hitLayer, popover, store });
   }
 
-  // Tabletop View (Experiment 2-1) with 1..6 independently configurable compasses
   const isEW = cfg.wireOrientation === 'EW';
   const compassList = cfg.wireTableCompasses;
   const selectedComp = compassList.find((c) => c.id === cfg.selectedTableCompassId) || compassList[0];
   const selectedRes = evalTableCompass(cfg, selectedComp);
 
-  const wireCenterX = 350;
-  const wireCenterY = 225;
-  const battX = 610;
-  const battY = 225;
-  const swX = 480;
-  const swY = 365;
+  const { wireCenterX, wireCenterY, topY, botY, battX, battY, swX, swY } = TABLE_GEO;
 
   let wirePathD;
   if (!isEW) {
-    wirePathD = `M ${battX} ${battY + 46} L ${battX} ${swY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L ${wireCenterX} ${swY} L ${wireCenterX} 86 L ${battX} 86 L ${battX} ${battY - 46}`;
+    wirePathD = `M ${battX} ${battY + 46} L ${battX} ${swY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L ${wireCenterX} ${swY} L ${wireCenterX} ${topY} L ${battX} ${topY} L ${battX} ${battY - 46}`;
   } else {
-    wirePathD = `M ${battX} ${battY + 46} L ${battX} ${swY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L 200 ${swY} L 200 ${wireCenterY} L 500 ${wireCenterY} L 500 86 L ${battX} 86 L ${battX} ${battY - 46}`;
+    wirePathD = `M ${battX} ${battY + 46} L ${battX} ${swY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L 200 ${swY} L 200 ${wireCenterY} L 500 ${wireCenterY} L 500 ${topY} L ${battX} ${topY} L ${battX} ${battY - 46}`;
   }
 
   const wireStroke = `
@@ -70,17 +185,35 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     })}
   `;
 
+  // Highlight all usable straight test wire segments (both vertical & horizontal!)
   const testSeg = !isEW
-    ? `<line x1="${wireCenterX}" y1="100" x2="${wireCenterX}" y2="350" stroke="#d97706" stroke-width="7.5" stroke-linecap="round" />`
+    ? `
+      <line x1="${wireCenterX}" y1="${topY + 12}" x2="${wireCenterX}" y2="${botY - 12}" stroke="#d97706" stroke-width="7.5" stroke-linecap="round" />
+      <line x1="${wireCenterX + 12}" y1="${topY}" x2="${battX - 16}" y2="${topY}" stroke="#d97706" stroke-width="7.5" stroke-linecap="round" />
+      <line x1="${wireCenterX + 12}" y1="${botY}" x2="${swX - 28}" y2="${botY}" stroke="#d97706" stroke-width="7.5" stroke-linecap="round" />
+    `
     : `<line x1="210" y1="${wireCenterY}" x2="490" y2="${wireCenterY}" stroke="#d97706" stroke-width="7.5" stroke-linecap="round" />`;
 
   let currentArrow = '';
   if (selectedRes.circuitActive) {
     if (!isEW) {
-      const y1 = cfg.wirePolarity > 0 ? 152 : 114;
-      const y2 = cfg.wirePolarity > 0 ? 114 : 152;
-      currentArrow = `<line x1="${wireCenterX - 28}" y1="${y1}" x2="${wireCenterX - 28}" y2="${y2}" stroke="#059669" stroke-width="3" marker-end="url(#arrow-i)" />
-        <text x="${wireCenterX - 42}" y="137" font-size="13" font-weight="800" fill="#059669">I</text>`;
+      // Left vertical segment current arrow
+      const ly1 = cfg.wirePolarity > 0 ? 172 : 132;
+      const ly2 = cfg.wirePolarity > 0 ? 132 : 172;
+      // Top horizontal segment current arrow
+      const tx1 = cfg.wirePolarity > 0 ? 454 : 506;
+      const tx2 = cfg.wirePolarity > 0 ? 506 : 454;
+      // Bottom horizontal segment current arrow
+      const bx1 = cfg.wirePolarity > 0 ? 456 : 406;
+      const bx2 = cfg.wirePolarity > 0 ? 406 : 456;
+      currentArrow = `
+        <line x1="${wireCenterX - 26}" y1="${ly1}" x2="${wireCenterX - 26}" y2="${ly2}" stroke="#059669" stroke-width="3" marker-end="url(#arrow-i)" />
+        <text x="${wireCenterX - 40}" y="156" font-size="13" font-weight="800" fill="#059669">I</text>
+        <line x1="${tx1}" y1="${topY - 20}" x2="${tx2}" y2="${topY - 20}" stroke="#059669" stroke-width="3" marker-end="url(#arrow-i)" />
+        <text x="480" y="${topY - 28}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#059669">I</text>
+        <line x1="${bx1}" y1="${botY + 22}" x2="${bx2}" y2="${botY + 22}" stroke="#059669" stroke-width="2.8" marker-end="url(#arrow-i)" />
+        <text x="431" y="${botY + 38}" text-anchor="middle" font-size="12" font-weight="800" fill="#059669">I</text>
+      `;
     } else {
       const x1 = cfg.wirePolarity > 0 ? 250 : 292;
       const x2 = cfg.wirePolarity > 0 ? 292 : 250;
@@ -89,19 +222,17 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     }
   }
 
-  // Split compasses into BELOW-wire and ABOVE-wire layers so z-order physically matches depth!
   const compEntries = compassList.map((c, idx) => {
     const res = evalTableCompass(cfg, c);
-    const sx = !isEW ? wireCenterX : wireCenterX + c.alongPos * 62;
-    const sy = !isEW ? wireCenterY - c.alongPos * 56 : wireCenterY;
+    const pos = getTableCompassSvgPos(cfg, c);
     const angleSvgDeg = -(c.angleRad * 180) / Math.PI;
-    const radius = compassList.length <= 2 ? 36 : 26;
+    const radius = compassList.length <= 2 ? 32 : 25;
     return {
       comp: c,
       idx,
       res,
-      sx,
-      sy,
+      sx: pos.x,
+      sy: pos.y,
       radius,
       angleSvgDeg,
       isSelected: c.id === selectedComp.id,
@@ -121,29 +252,46 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
   const belowCompassesSvg = compEntries.filter((e) => e.comp.placement === 'below').map(renderCompEntry).join('');
   const aboveCompassesSvg = compEntries.filter((e) => e.comp.placement === 'above').map(renderCompEntry).join('');
 
-  // Side-elevation height slider for the SELECTED compass
-  const insetX = 94;
-  const insetWireY = 235;
+  const insetX = 92;
+  const insetWireY = 240;
   const selAbove = selectedComp.placement === 'above';
-  const insetCompY = selAbove ? insetWireY - selectedComp.distance * 32 : insetWireY + selectedComp.distance * 32;
+  const insetCompY = selAbove ? insetWireY - selectedComp.distance * 30 : insetWireY + selectedComp.distance * 30;
 
   const headingTxt =
     selectedRes.headingDeg === null
       ? '淨場≈0（維持）'
       : Math.abs(selectedRes.headingDeg) < 0.5
         ? '正北 0°'
-        : `${selectedRes.headingDeg > 0 ? '偏東(右)' : '偏西(左)'} ${Math.abs(selectedRes.headingDeg).toFixed(0)}°`;
+        : Math.abs(Math.abs(selectedRes.headingDeg) - 180) < 1
+          ? '正南 180°'
+          : `${selectedRes.headingDeg > 0 ? '偏東(右)' : '偏西(左)'} ${Math.abs(selectedRes.headingDeg).toFixed(0)}°`;
 
-  const addPillX = 24;
-  const addPillY = 22;
+  const handsList = cfg.wireTableHands || [];
+  const handsSvg = showHand
+    ? handsList
+        .map((h) => {
+          const grip = resolveTableHandGrip(cfg, h);
+          return renderFloatingRightHandGrip(h.x, h.y, {
+            rotDeg: grip.rotDeg,
+            mode: 'wire',
+            active: selectedRes.circuitActive,
+            opacity: state.viewOpts.rightHandOpacity,
+          });
+        })
+        .join('')
+    : '';
+
+  const addCompX = 20;
+  const addHandX = 156;
+  const pillY = 16;
 
   svgEl.innerHTML = `
     ${svgDefs()}
-    <!-- Add Compass Pill (1..6) -->
-    ${renderAddCompassPill(addPillX, addPillY, compassList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+    ${renderAddCompassPill(addCompX, pillY, compassList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+    ${renderAddHandPill(addHandX, pillY, handsList.length, MAX_HANDS)}
 
     <!-- North indicator -->
-    <g transform="translate(838, 46)">
+    <g transform="translate(838, 44)">
       <line x1="0" y1="18" x2="0" y2="-16" stroke="#64748b" stroke-width="2" marker-end="url(#arrow-b)" />
       <text x="0" y="-22" text-anchor="middle" font-size="12" font-weight="800" fill="#334155">北 N</text>
       <text x="0" y="32" text-anchor="middle" font-size="10" fill="#64748b">${cfg.earthFieldEnabled ? '地磁:開' : '地磁:關'}</text>
@@ -151,16 +299,16 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
 
     <!-- Side-profile height slider inset for active compass -->
     <g>
-      <rect x="24" y="74" width="142" height="296" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
-      <text x="95" y="96" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">
+      <rect x="20" y="70" width="144" height="298" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+      <text x="92" y="92" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">
         側面高度${compassList.length > 1 ? `（磁針 ${compassList.indexOf(selectedComp) + 1}）` : ''}
       </text>
-      <line x1="42" y1="${insetWireY}" x2="148" y2="${insetWireY}" stroke="#d97706" stroke-width="6" stroke-linecap="round" />
-      <text x="148" y="${insetWireY - 7}" text-anchor="end" font-size="10.5" font-weight="700" fill="#92400e">導線</text>
+      <line x1="38" y1="${insetWireY}" x2="146" y2="${insetWireY}" stroke="#d97706" stroke-width="6" stroke-linecap="round" />
+      <text x="146" y="${insetWireY - 7}" text-anchor="end" font-size="10.5" font-weight="700" fill="#92400e">導線</text>
       <line x1="${insetX}" y1="${insetWireY}" x2="${insetX}" y2="${insetCompY.toFixed(1)}" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="3 3" />
       <circle cx="${insetX}" cy="${insetCompY.toFixed(1)}" r="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2" />
       <text x="${insetX}" y="${(insetCompY + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8">磁針</text>
-      <text x="95" y="358" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">${selAbove ? '導線上方' : '導線下方'} r=${selectedComp.distance.toFixed(1)}</text>
+      <text x="92" y="356" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">${selAbove ? '導線上方' : '導線下方'} r=${selectedComp.distance.toFixed(1)}</text>
     </g>
 
     <!-- Proper depth stack: Below compasses -> Wire -> Above compasses -->
@@ -169,41 +317,38 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     ${testSeg}
     ${aboveCompassesSvg}
     ${currentArrow}
-    ${renderBattery(battX, battY, cfg.wireCells, cfg.wirePolarity, { vertical: true, label: `電池 (${cfg.wireCells}顆)` })}
+    ${renderBattery(battX, battY, cfg.wireCells, -cfg.wirePolarity, { vertical: true, label: `電池 (${cfg.wireCells}顆)` })}
     ${renderSwitch(swX, swY, cfg.wireSwitchClosed)}
 
     <!-- Readout Card (compact top-right) -->
     <g transform="translate(692, 92)">
-      <rect x="0" y="0" width="168" height="116" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+      <rect x="0" y="0" width="168" height="118" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
       <text x="10" y="21" font-size="12" font-weight="700" fill="#0f172a">讀值（磁針 ${compassList.indexOf(selectedComp) + 1}/${compassList.length}）</text>
       <text x="10" y="43" font-size="11.5" fill="#334155">目標偏轉：${headingTxt}</text>
       <text x="10" y="63" font-size="11.5" fill="#334155">電流 I：${selectedRes.currentMag.toFixed(1)} A（示意）</text>
       <text x="10" y="83" font-size="11.5" fill="#7c3aed">導線 B：${selectedRes.bWire.magnitude.toFixed(2)}</text>
-      <text x="10" y="103" font-size="11" fill="#64748b">方向：${isEW ? '東西向' : '南北向'}｜點導線切視角</text>
+      <text x="10" y="103" font-size="11" fill="#64748b">${isEW ? '東西向' : '縱／橫迴路'}｜點導線切穿板</text>
     </g>
 
-    <!-- Draggable Floating Ampère Right-Hand Overlay -->
-    ${
-      showHand
-        ? renderFloatingRightHandGrip(cfg.wireTableHandPos.x, cfg.wireTableHandPos.y, {
-            rotDeg: cfg.wireOrientation === 'NS' ? (cfg.wirePolarity > 0 ? 0 : 180) : cfg.wirePolarity > 0 ? 90 : -90,
-            mode: 'wire',
-            active: selectedRes.circuitActive,
-            opacity: state.viewOpts.rightHandOpacity,
-          })
-        : ''
-    }
+    ${handsSvg}
 
-    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳右手至導線上對照；點開關觀察磁針轉動，點導線可切穿板 ⊙／⊗</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">磁針與多隻右手皆可拖至縱向或橫向導線段（右手自動對向）；點導線切換東西向或穿板 ⊙／⊗</text>
   `;
 
   const targets = [
     {
       id: 'w22-add-compass',
       label: `新增磁針（目前 ${compassList.length} / ${COMPASS_DYNAMICS.MAX_COMPASSES} 顆）`,
-      svgRect: { x: addPillX, y: addPillY - 2, width: 136, height: 44 },
+      svgRect: { x: addCompX, y: pillY - 2, width: 128, height: 44 },
       zIndex: 7,
       onTap: () => store.addCompass('2-2-table'),
+    },
+    {
+      id: 'w22-add-hand',
+      label: `新增右手模型（目前 ${handsList.length} / ${MAX_HANDS} 隻）`,
+      svgRect: { x: addHandX, y: pillY - 2, width: 128, height: 44 },
+      zIndex: 7,
+      onTap: () => store.addRightHand('2-2-table'),
     },
     {
       id: 'w22-switch',
@@ -229,12 +374,12 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
                 label: '電流方向（電池正負極）',
                 options: [
                   {
-                    text: '正向（＋朝上／南→北）',
+                    text: '正向（左段南→北、上段西→東）',
                     active: c.wirePolarity > 0,
                     onClick: () => store.update((s) => { s.labs['2-2'].config.wirePolarity = 1; }),
                   },
                   {
-                    text: '反接（＋朝下／北→南）',
+                    text: '反接（左段北→南、上段東→西）',
                     active: c.wirePolarity < 0,
                     onClick: () => store.update((s) => { s.labs['2-2'].config.wirePolarity = -1; }),
                   },
@@ -264,7 +409,7 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
       onDragMove: (svgPt) => {
         const dy = svgPt.y - insetWireY;
         const nextPlacement = dy < 0 ? 'above' : 'below';
-        const nextDist = clamp(Math.abs(dy) / 32, 0.5, 2.8);
+        const nextDist = clamp(Math.abs(dy) / 30, 0.5, 2.8);
         store.update((s) => {
           const tc = s.labs['2-2'].config.wireTableCompasses.find((x) => x.id === selectedComp.id);
           if (!tc) return;
@@ -331,12 +476,16 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
                 ],
               },
               {
-                label: '導線方向與地磁',
+                label: '導線配置與地磁',
                 options: [
                   {
-                    text: c.wireOrientation === 'NS' ? '切換東西向' : '切換南北向',
+                    text: c.wireOrientation === 'NS' ? '切換東西向專用橫線' : '切換矩形迴路（縱＋橫段）',
                     onClick: () => store.update((s) => {
-                      s.labs['2-2'].config.wireOrientation = s.labs['2-2'].config.wireOrientation === 'NS' ? 'EW' : 'NS';
+                      const nextOri = s.labs['2-2'].config.wireOrientation === 'NS' ? 'EW' : 'NS';
+                      s.labs['2-2'].config.wireOrientation = nextOri;
+                      for (const tc of s.labs['2-2'].config.wireTableCompasses) {
+                        tc.segment = nextOri === 'EW' ? 'ew' : 'left';
+                      }
                     }),
                   },
                   {
@@ -354,30 +503,35 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     },
   ];
 
-  // Individual draggable & configurable hit targets for each tabletop compass (1..6)
+  // Freely draggable tabletop compasses across vertical AND horizontal wire segments!
   for (const e of compEntries) {
     targets.push({
       id: `w22-tc-${e.comp.id}`,
-      label: `磁針 ${e.idx + 1}（拖曳沿導線移動，點擊切換上方／下方、距離或切換視角）`,
+      label: `磁針 ${e.idx + 1}（可自由拖至縱向或橫向導線段，點擊切換上方／下方或移除）`,
       svgRect: { x: e.sx - 26, y: e.sy - 26, width: 52, height: 52 },
       zIndex: 6,
       draggable: true,
       onDragStart: () => {
         store.update((s) => { s.labs['2-2'].config.selectedTableCompassId = e.comp.id; });
-        return { alongPos: e.comp.alongPos };
+        return { segment: e.comp.segment || 'left', alongPos: e.comp.alongPos };
       },
-      onDragMove: (svgPt, startSvg, snap) => {
-        const delta = !isEW ? -(svgPt.y - startSvg.y) / 56 : (svgPt.x - startSvg.x) / 62;
+      onDragMove: (svgPt) => {
+        const snapped = snapSvgPointToTableSegment(store.getState().labs['2-2'].config, svgPt);
         store.update((s) => {
           const tc = s.labs['2-2'].config.wireTableCompasses.find((x) => x.id === e.comp.id);
-          if (tc) tc.alongPos = clamp(snap.alongPos + delta, -2.0, 2.0);
+          if (!tc) return;
+          tc.segment = snapped.segment;
+          tc.alongPos = snapped.alongPos;
         });
       },
       onDragCancel: (snap) => {
         if (!snap) return;
         store.update((s) => {
           const tc = s.labs['2-2'].config.wireTableCompasses.find((x) => x.id === e.comp.id);
-          if (tc) tc.alongPos = snap.alongPos;
+          if (tc) {
+            tc.segment = snap.segment;
+            tc.alongPos = snap.alongPos;
+          }
         });
       },
       onTap: (el) => {
@@ -387,7 +541,7 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
           const tc = curCfg.wireTableCompasses.find((x) => x.id === e.comp.id) || curCfg.wireTableCompasses[0];
           const groups = [
             {
-              label: `磁針 ${curCfg.wireTableCompasses.indexOf(tc) + 1} 位置（相對於導線）`,
+              label: `磁針 ${curCfg.wireTableCompasses.indexOf(tc) + 1} 高度（相對於導線）`,
               options: [
                 {
                   text: '導線上方',
@@ -449,19 +603,29 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     });
   }
 
+  // Multi-instance draggable right hands (0..4), auto-rotating to vertical OR horizontal segments!
   if (showHand) {
-    targets.push(
-      createRightHandHitTarget({
-        id: 'w22-table-hand',
-        label: '安培右手（載流長直導線）',
-        pos: cfg.wireTableHandPos,
-        snapPos: { x: wireCenterX, y: wireCenterY },
-        dockPos: { x: 774, y: 312 },
-        setPos: (s, p) => { s.labs['2-2'].config.wireTableHandPos = p; },
-        store,
-        popover,
-      })
-    );
+    handsList.forEach((h, idx) => {
+      const grip = resolveTableHandGrip(cfg, h);
+      targets.push(
+        createRightHandHitTarget({
+          id: idx === 0 ? 'w22-table-hand' : `w22-table-hand-${h.id}`,
+          label: `安培右手 ${idx + 1}（拖至縱向或橫向導線自動對向）`,
+          pos: h,
+          boxSize: grip.isHoriz ? { w: 120, h: 80 } : { w: 86, h: 118 },
+          snapPos: grip.snapPos,
+          dockPos: { x: 774, y: 312 },
+          setPos: (s, p) => {
+            const target = s.labs['2-2'].config.wireTableHands.find((x) => x.id === h.id);
+            if (target) { target.x = p.x; target.y = p.y; }
+          },
+          canRemove: true,
+          onRemove: () => store.removeRightHand('2-2-table', h.id),
+          store,
+          popover,
+        })
+      );
+    });
   }
 
   hitLayer.setTargets(targets);
@@ -521,15 +685,32 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
     )
     .join('');
 
-  const addPillX = 24;
-  const addPillY = 22;
+  const handsList = cfg.wireCrossHands || [];
+  const handsSvg = showHand
+    ? handsList
+        .map((h) =>
+          renderFloatingRightHandCross(h.x, h.y, {
+            wirePolarity: cfg.wirePolarity,
+            active: baseRes.circuitActive,
+            opacity: state.viewOpts.rightHandOpacity,
+          })
+        )
+        .join('')
+    : '';
+
+  const addCompX = 20;
+  const addCompY = 18;
+  const addHandX = 20;
+  const addHandY = 66;
 
   svgEl.innerHTML = `
     ${svgDefs()}
-    ${renderAddCompassPill(addPillX, addPillY, compassList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+    ${renderAddCompassPill(addCompX, addCompY, compassList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+    ${renderAddHandPill(addHandX, addHandY, handsList.length, MAX_HANDS)}
+
     <!-- Cardboard square -->
     <rect x="200" y="20" width="440" height="410" rx="18" fill="#fefce8" stroke="#cbd5e1" stroke-width="2" />
-    <text x="218" y="44" font-size="12.5" font-weight="700" fill="#475569">垂直穿板視角</text>
+    <text x="218" y="44" font-size="12.5" font-weight="700" fill="#475569">垂直穿板視角（由上往下看）</text>
     ${ringsSvg}
     ${compassesSvg}
     <!-- Central wire symbol ⊙ / ⊗ -->
@@ -555,40 +736,39 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
       <text x="12" y="109" font-size="11" fill="#64748b">磁針數：${compassList.length} / 6 顆</text>
     </g>
 
-    ${
-      showHand
-        ? renderFloatingRightHandCross(cfg.wireCrossHandPos.x, cfg.wireCrossHandPos.y, {
-            wirePolarity: cfg.wirePolarity,
-            active: baseRes.circuitActive,
-            opacity: state.viewOpts.rightHandOpacity,
-          })
-        : ''
-    }
+    ${handsSvg}
 
-    ${renderSwitch(94, 225, cfg.wireSwitchClosed, cfg.wireSwitchClosed ? '開關：通路' : '開關：斷路')}
-    <text x="16" y="448" font-size="11.5" fill="#64748b">拖曳右手至穿板導線中心對照同心圓方向；點中央導線切 ⊙／⊗ 或回桌面視角</text>
+    ${renderSwitch(84, 225, cfg.wireSwitchClosed, cfg.wireSwitchClosed ? '開關：通路' : '開關：斷路')}
+    <text x="16" y="448" font-size="11.5" fill="#64748b">拖曳俯視右手套住中央穿板導線對照逆／順時針；點中央導線切 ⊙／⊗ 或回桌面視角</text>
   `;
 
   const targets = [
     {
       id: 'w22-cs-add',
       label: `新增磁針（目前 ${compassList.length} / ${COMPASS_DYNAMICS.MAX_COMPASSES} 顆）`,
-      svgRect: { x: addPillX, y: addPillY - 2, width: 136, height: 44 },
+      svgRect: { x: addCompX, y: addCompY - 2, width: 128, height: 44 },
       zIndex: 7,
       onTap: () => store.addCompass('2-2-cross'),
     },
     {
+      id: 'w22-cs-add-hand',
+      label: `新增右手模型（目前 ${handsList.length} / ${MAX_HANDS} 隻）`,
+      svgRect: { x: addHandX, y: addHandY - 2, width: 128, height: 44 },
+      zIndex: 7,
+      onTap: () => store.addRightHand('2-2-cross'),
+    },
+    {
       id: 'w22-cs-switch',
       label: '開關（點擊通斷電流）',
-      svgRect: { x: 58, y: 201, width: 72, height: 48 },
+      svgRect: { x: 48, y: 201, width: 72, height: 48 },
       zIndex: 4,
       onTap: () => store.update((s) => { s.labs['2-2'].config.wireSwitchClosed = !s.labs['2-2'].config.wireSwitchClosed; }),
     },
     {
       id: 'w22-cs-center',
       label: '中央穿板導線（點擊切換 ⊙／⊗、電流大小或返回桌面視角）',
-      svgRect: { x: cx - 28, y: cy - 28, width: 56, height: 56 },
-      zIndex: 5,
+      svgRect: { x: cx - 26, y: cy - 26, width: 52, height: 52 },
+      zIndex: 9,
       onTap: (el) => {
         const buildSpec = () => {
           const c = store.getState().labs['2-2'].config;
@@ -698,18 +878,26 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
   }
 
   if (showHand) {
-    targets.push(
-      createRightHandHitTarget({
-        id: 'w22-cross-hand',
-        label: '安培右手（穿板視角）',
-        pos: cfg.wireCrossHandPos,
-        snapPos: { x: cx, y: cy },
-        dockPos: { x: 760, y: 268 },
-        setPos: (s, p) => { s.labs['2-2'].config.wireCrossHandPos = p; },
-        store,
-        popover,
-      })
-    );
+    handsList.forEach((h, idx) => {
+      targets.push(
+        createRightHandHitTarget({
+          id: idx === 0 ? 'w22-cross-hand' : `w22-cross-hand-${h.id}`,
+          label: `俯視安培右手 ${idx + 1}（穿板視角）`,
+          pos: h,
+          boxSize: { w: 102, h: 108 },
+          snapPos: { x: cx, y: cy },
+          dockPos: { x: 760, y: 268 },
+          setPos: (s, p) => {
+            const target = s.labs['2-2'].config.wireCrossHands.find((x) => x.id === h.id);
+            if (target) { target.x = p.x; target.y = p.y; }
+          },
+          canRemove: true,
+          onRemove: () => store.removeRightHand('2-2-cross', h.id),
+          store,
+          popover,
+        })
+      );
+    });
   }
 
   hitLayer.setTargets(targets);
@@ -842,7 +1030,6 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
   const leadY = cfg.solWinding === 'front-down' ? cy + radPx : cy - radPx;
   const wireD = `M ${battX - 46} ${battY} L ${leadL} ${battY} L ${leadL} ${leadY} M ${leadR} ${cy + (cfg.solWinding === 'front-down' ? radPx : -radPx)} L ${leadR} ${battY} L ${swX + 20} ${battY} M ${swX - 20} ${battY} L ${battX + 46} ${battY}`;
 
-  // 1..6 Draggable Compasses (all start normally pointing North, smoothly turn on energize!)
   const compList = cfg.solCompasses;
   const compEntries = compList.map((c, idx) => {
     const f = res.fieldAt(c.x, c.y);
@@ -862,25 +1049,42 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
     )
     .join('');
 
-  const addPillX = 20;
-  const addPillY = 18;
+  const handsList = cfg.solHands || [];
+  const solRotDeg =
+    (sol.active ? sol.axisSign : (cfg.solWinding === 'front-down' ? 1 : -1) * (cfg.solPolarity >= 0 ? 1 : -1)) >= 0
+      ? 90
+      : -90;
+  const handsSvg = showHand
+    ? handsList
+        .map((h) =>
+          renderFloatingRightHandGrip(h.x, h.y, {
+            rotDeg: solRotDeg,
+            mode: 'solenoid',
+            active: sol.active,
+            opacity: state.viewOpts.rightHandOpacity,
+          })
+        )
+        .join('')
+    : '';
+
+  const addCompX = 20;
+  const addHandX = 156;
+  const pillY = 16;
 
   svgEl.innerHTML = `
     ${svgDefs()}
-    ${renderAddCompassPill(addPillX, addPillY, compList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+    ${renderAddCompassPill(addCompX, pillY, compList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+    ${renderAddHandPill(addHandX, pillY, handsList.length, MAX_HANDS)}
 
-    <!-- Circuit leads -->
     <path d="${wireD}" fill="none" stroke="#b45309" stroke-width="4.5" stroke-linejoin="round" />
     ${renderCurrentFlowPath(wireD, sol.active, lab.progress.flowPhase, {
       showElectron: showE,
       reverse: cfg.solPolarity < 0,
     })}
 
-    <!-- Solenoid glass tube + Back helix -->
     <rect x="${(cx - lenPx / 2 - 4).toFixed(1)}" y="${cy - radPx + 4}" width="${(lenPx + 8).toFixed(1)}" height="${(radPx - 4) * 2}" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" opacity="0.8" />
     ${backLoops}
 
-    <!-- Draggable Soft Iron Core -->
     <g filter="url(#soft-shadow)">
       <rect x="${(coreSvgX - coreW / 2).toFixed(1)}" y="${cy - coreH / 2}" width="${coreW.toFixed(1)}" height="${coreH}" rx="7" fill="${coreFill}" stroke="#334155" stroke-width="2" />
       <text x="${coreSvgX.toFixed(1)}" y="${cy + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">
@@ -896,7 +1100,6 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
     ${renderSwitch(swX, swY, cfg.solSwitchClosed)}
     ${compassesSvg}
 
-    <!-- Parameter Readout Card -->
     <g transform="translate(676, 16)">
       <rect x="0" y="0" width="188" height="126" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
       <text x="12" y="21" font-size="12.5" font-weight="700" fill="#0f172a">電磁鐵參數</text>
@@ -907,28 +1110,25 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
       <text x="12" y="118" font-size="10.5" fill="#64748b">點線圈可切換「雙線圈對照」</text>
     </g>
 
-    <!-- Draggable Floating Ampère Right-Hand Solenoid Overlay -->
-    ${
-      showHand
-        ? renderFloatingRightHandGrip(cfg.solHandPos.x, cfg.solHandPos.y, {
-            rotDeg: (sol.active ? sol.axisSign : (cfg.solWinding === 'front-down' ? 1 : -1) * (cfg.solPolarity >= 0 ? 1 : -1)) >= 0 ? 90 : -90,
-            mode: 'solenoid',
-            active: sol.active,
-            opacity: state.viewOpts.rightHandOpacity,
-          })
-        : ''
-    }
+    ${handsSvg}
 
-    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳右手至螺線管上方對照；拖曳軟鐵芯插入增磁，點線圈改匝數或繞向</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">可新增多隻右手與磁針；拖曳軟鐵芯插入增磁，點線圈改匝數、繞向或切換雙線圈</text>
   `;
 
   const targets = [
     {
       id: 's22-add-compass',
       label: `新增磁針（目前 ${compList.length} / ${COMPASS_DYNAMICS.MAX_COMPASSES} 顆）`,
-      svgRect: { x: addPillX, y: addPillY - 2, width: 136, height: 44 },
+      svgRect: { x: addCompX, y: pillY - 2, width: 128, height: 44 },
       zIndex: 7,
       onTap: () => store.addCompass('2-2-solenoid'),
+    },
+    {
+      id: 's22-add-hand',
+      label: `新增右手模型（目前 ${handsList.length} / ${MAX_HANDS} 隻）`,
+      svgRect: { x: addHandX, y: pillY - 2, width: 128, height: 44 },
+      zIndex: 7,
+      onTap: () => store.addRightHand('2-2-solenoid'),
     },
     {
       id: 's22-switch',
@@ -1107,18 +1307,26 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
   }
 
   if (showHand) {
-    targets.push(
-      createRightHandHitTarget({
-        id: 's22-sol-hand',
-        label: '安培右手（螺線形線圈）',
-        pos: cfg.solHandPos,
-        snapPos: { x: cx, y: cy },
-        dockPos: { x: 768, y: 268 },
-        setPos: (s, p) => { s.labs['2-2'].config.solHandPos = p; },
-        store,
-        popover,
-      })
-    );
+    handsList.forEach((h, idx) => {
+      targets.push(
+        createRightHandHitTarget({
+          id: idx === 0 ? 's22-sol-hand' : `s22-sol-hand-${h.id}`,
+          label: `安培右手 ${idx + 1}（螺線形線圈）`,
+          pos: h,
+          boxSize: { w: 120, h: 80 },
+          snapPos: { x: cx, y: cy },
+          dockPos: { x: 768, y: 268 },
+          setPos: (s, p) => {
+            const target = s.labs['2-2'].config.solHands.find((x) => x.id === h.id);
+            if (target) { target.x = p.x; target.y = p.y; }
+          },
+          canRemove: true,
+          onRemove: () => store.removeRightHand('2-2-solenoid', h.id),
+          store,
+          popover,
+        })
+      );
+    });
   }
 
   hitLayer.setTargets(targets);
@@ -1174,36 +1382,55 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, popover, store })
          <text x="${sx + lenPx / 2}" y="${cy - 44}" text-anchor="middle" font-size="15" font-weight="800" fill="${s.rightPole === 'N' ? '#dc2626' : '#2563eb'}">${s.rightPole}</text>`
       : '';
 
-  // In dual-coil mode, draggable right hand dynamically reflects whichever coil it is closer to!
-  const nearLeft = Math.abs(cfg.solHandPos.x - lx) <= Math.abs(cfg.solHandPos.x - rx);
-  const focusSol = nearLeft ? leftSol : rightSol;
-  const focusWinding = nearLeft ? cfg.leftWinding : cfg.rightWinding;
-  const focusPol = nearLeft ? cfg.leftPolarity : cfg.rightPolarity;
+  const handsList = cfg.solHands || [];
+  const handsSvg = showHand
+    ? handsList
+        .map((h) => {
+          const nearLeft = Math.abs(h.x - lx) <= Math.abs(h.x - rx);
+          const focusSol = nearLeft ? leftSol : rightSol;
+          const focusWinding = nearLeft ? cfg.leftWinding : cfg.rightWinding;
+          const focusPol = nearLeft ? cfg.leftPolarity : cfg.rightPolarity;
+          const rotDeg =
+            (focusSol.active ? focusSol.axisSign : (focusWinding === 'front-down' ? 1 : -1) * (focusPol >= 0 ? 1 : -1)) >= 0
+              ? 90
+              : -90;
+          return renderFloatingRightHandGrip(h.x, h.y, {
+            rotDeg,
+            mode: 'solenoid',
+            active: focusSol.active,
+            opacity: state.viewOpts.rightHandOpacity,
+          });
+        })
+        .join('')
+    : '';
+
+  const addHandX = 550;
+  const addHandY = 14;
 
   svgEl.innerHTML = `
     ${svgDefs()}
     <text x="20" y="34" font-size="13.5" font-weight="700" fill="#0f172a">雙線圈磁場疊加</text>
+    ${renderAddHandPill(addHandX, addHandY, handsList.length, MAX_HANDS)}
+    <rect x="690" y="14" width="170" height="38" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.4" />
+    <text x="775" y="38" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1d4ed8">← 回單一電磁鐵</text>
+
     ${leftHelix.backLoops}${leftHelix.frontLoops}${polesTag(leftSol, lx)}
     ${rightHelix.backLoops}${rightHelix.frontLoops}${polesTag(rightSol, rx)}
     ${probesSvg}
     ${renderSwitch(lx, 320, cfg.leftSwitchClosed, cfg.leftSwitchClosed ? 'S1 通路' : 'S1 斷路')}
     ${renderSwitch(rx, 320, cfg.rightSwitchClosed, cfg.rightSwitchClosed ? 'S2 通路' : 'S2 斷路')}
-    <rect x="690" y="16" width="170" height="36" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.4" />
-    <text x="775" y="39" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1d4ed8">← 回單一電磁鐵</text>
-    ${
-      showHand
-        ? renderFloatingRightHandGrip(cfg.solHandPos.x, cfg.solHandPos.y, {
-            rotDeg: (focusSol.active ? focusSol.axisSign : (focusWinding === 'front-down' ? 1 : -1) * (focusPol >= 0 ? 1 : -1)) >= 0 ? 90 : -90,
-            mode: 'solenoid',
-            active: focusSol.active,
-            opacity: state.viewOpts.rightHandOpacity,
-          })
-        : ''
-    }
-    <text x="16" y="446" font-size="11.5" fill="#64748b">點 S1／S2 獨立通斷；點左／右線圈反接電流，可拖曳右手分別對照兩線圈</text>
+    ${handsSvg}
+    <text x="16" y="446" font-size="11.5" fill="#64748b">點 S1／S2 獨立通斷；點左／右線圈反接電流，可新增兩隻右手同時對照左右線圈</text>
   `;
 
   const dualTargets = [
+    {
+      id: 'd22-add-hand',
+      label: `新增右手模型（目前 ${handsList.length} / ${MAX_HANDS} 隻）`,
+      svgRect: { x: addHandX, y: addHandY - 2, width: 128, height: 44 },
+      zIndex: 7,
+      onTap: () => store.addRightHand('2-2-solenoid'),
+    },
     {
       id: 'd22-s1',
       label: '左線圈開關 S1',
@@ -1242,18 +1469,27 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, popover, store })
   ];
 
   if (showHand) {
-    dualTargets.push(
-      createRightHandHitTarget({
-        id: 'd22-sol-hand',
-        label: '安培右手（雙線圈對照）',
-        pos: cfg.solHandPos,
-        snapPos: { x: lx, y: cy },
-        dockPos: { x: 768, y: 268 },
-        setPos: (s, p) => { s.labs['2-2'].config.solHandPos = p; },
-        store,
-        popover,
-      })
-    );
+    handsList.forEach((h, idx) => {
+      const nearLeft = Math.abs(h.x - lx) <= Math.abs(h.x - rx);
+      dualTargets.push(
+        createRightHandHitTarget({
+          id: idx === 0 ? 'd22-sol-hand' : `d22-sol-hand-${h.id}`,
+          label: `安培右手 ${idx + 1}（雙線圈對照）`,
+          pos: h,
+          boxSize: { w: 120, h: 80 },
+          snapPos: { x: nearLeft ? lx : rx, y: cy },
+          dockPos: { x: 768, y: 290 },
+          setPos: (s, p) => {
+            const target = s.labs['2-2'].config.solHands.find((x) => x.id === h.id);
+            if (target) { target.x = p.x; target.y = p.y; }
+          },
+          canRemove: true,
+          onRemove: () => store.removeRightHand('2-2-solenoid', h.id),
+          store,
+          popover,
+        })
+      );
+    });
   }
 
   hitLayer.setTargets(dualTargets);
@@ -1329,7 +1565,6 @@ export const view22CurrentMag = {
       return moved;
     }
 
-    // Solenoid compass dynamics (single & dual)
     if (cfg.solenoidMode === 'dual') {
       const res = evaluateSolenoidScene({
         solenoidMode: 'dual',
@@ -1391,9 +1626,9 @@ export const view22CurrentMag = {
   infoHtml: `
     <h3>電流的磁效應</h3>
     <ul>
-      <li><strong>載流長直導線</strong>：通電導線在周圍建立磁場，強弱與電流 <code>I</code> 成正比、與距離 <code>r</code> 成反比。磁針在導線上／下方偏轉方向相反；可自由新增至 6 顆磁針同時對照不同位置。</li>
-      <li><strong>安培右手定則（長直導線）</strong>：右手大拇指指電流方向，彎曲四指即為同心圓磁場方向（<code>⊙</code> 流出紙面為逆時針，<code>⊗</code> 流入紙面為順時針）。右手輔助可直接拖到導線上疊合比對。</li>
-      <li><strong>載流螺線形線圈與電磁鐵</strong>：右手四指沿電流彎曲，大拇指指管內磁場方向（指向 N 極）。增強方式：加大電流 <code>I</code>、增加<strong>單位長度匝數 <code>n = N/L</code></strong>、插入軟鐵芯。斷電時軟鐵芯磁性立即消失。</li>
+      <li><strong>載流長直導線</strong>：通電導線在周圍建立磁場，強弱與電流 <code>I</code> 成正比、與距離 <code>r</code> 成反比。磁針與多隻右手皆可自由拖曳至縱向或橫向導線段對照，並比較導線上方／下方的相反偏轉。</li>
+      <li><strong>安培右手定則</strong>：右手大拇指指電流方向，彎曲四指即為同心圓磁場方向（由上往下看穿板導線：<code>⊙</code> 出紙面為逆時針，<code>⊗</code> 入紙面為順時針）。</li>
+      <li><strong>載流螺線形線圈與電磁鐵</strong>：右手四指沿電流彎曲，大拇指指管內磁場方向（指向 N 極）。增強方式：加大電流 <code>I</code>、增加單位長度匝數 <code>n = N/L</code>、插入軟鐵芯。</li>
     </ul>
     <div class="drawer-note">模型界線：磁針採物理磁力矩阻尼轉動，淨磁場為 0 時力矩為 0 而自然維持原指向；鐵芯採線性增幅示意，未建構磁飽和與磁滯曲線。</div>
   `,

@@ -7,11 +7,14 @@ import {
 } from '../physics/magnetField.js';
 import { COMPASS_DYNAMICS, stepCompassNeedle } from '../physics/compassDynamics.js';
 import { STATUS } from '../physics/constants.js';
-import { renderAddCompassPill } from '../ui/rightHandAid.js';
+import { MAX_MAGNETS, MIN_MAGNETS } from '../state/store.js';
+import { renderAddCompassPill, renderAddMagnetPill } from '../ui/rightHandAid.js';
 import { renderCompass, svgDefs } from '../ui/svgPrimitives.js';
 
 const ORIGIN = { x: 440, y: 230 };
 const SCALE = 44;
+
+let rotatingMagnetId = null;
 
 function applyPresetSetup(cfg, setup) {
   cfg.magnetSetup = setup;
@@ -34,6 +37,42 @@ function applyPresetSetup(cfg, setup) {
       { id: 'mag-1', type: 'u', x: -0.6, y: 0, angle: 0, halfLength: 1.75, armHalfSep: 1.15, strength: 1, flipped: false },
     ];
   }
+}
+
+/**
+ * Compute world & SVG coordinates of a magnet's direct 360-deg rotation handle knob.
+ * - Bar magnet: just outside +halfLength along mag.angle
+ * - U magnet: just outside curved back yoke along mag.angle + PI
+ */
+function getRotateHandlePos(mag) {
+  const halfLen = mag.halfLength ?? (mag.type === 'u' ? 1.75 : 1.65);
+  const localDist = mag.type === 'u' ? -(halfLen + 0.88) : halfLen + 0.68;
+  const wx = mag.x + localDist * Math.cos(mag.angle || 0);
+  const wy = mag.y + localDist * Math.sin(mag.angle || 0);
+  const svg = worldToSvg(wx, wy, ORIGIN, SCALE);
+  return { wx, wy, x: svg.x, y: svg.y };
+}
+
+function renderRotateHandleSvg(mag) {
+  const sp = worldToSvg(mag.x, mag.y, ORIGIN, SCALE);
+  const hPos = getRotateHandlePos(mag);
+  const active = rotatingMagnetId === mag.id;
+  const deg = (((mag.angle * 180) / Math.PI) % 360 + 360) % 360;
+  const badge = active
+    ? `<g transform="translate(${(hPos.x + 22).toFixed(1)}, ${(hPos.y - 16).toFixed(1)})">
+         <rect x="-22" y="-11" width="44" height="20" rx="6" fill="#312e81" opacity="0.94" />
+         <text x="0" y="3" text-anchor="middle" font-size="11" font-weight="800" fill="#ffffff">${Math.round(deg)}°</text>
+       </g>`
+    : '';
+
+  return `
+    <g class="magnet-rotate-handle" data-mag-id="${mag.id}">
+      <line x1="${sp.x.toFixed(1)}" y1="${sp.y.toFixed(1)}" x2="${hPos.x.toFixed(1)}" y2="${hPos.y.toFixed(1)}" stroke="#6366f1" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.55" />
+      <circle cx="${hPos.x.toFixed(1)}" cy="${hPos.y.toFixed(1)}" r="${active ? 13 : 11}" fill="${active ? '#eef2ff' : '#ffffff'}" stroke="#4f46e5" stroke-width="${active ? 2.4 : 1.8}" filter="url(#soft-shadow)" />
+      <text x="${hPos.x.toFixed(1)}" y="${(hPos.y + 4.2).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="800" fill="#4338ca">↻</text>
+      ${badge}
+    </g>
+  `;
 }
 
 function renderBarMagnetSvg(mag) {
@@ -100,7 +139,6 @@ function drawIronFilings(canvas, svgEl, magnets) {
   if (!ctm) return;
   const stageRect = canvas.getBoundingClientRect();
 
-  // Sample crisp grid of short iron-filing segments aligned tangent to B(x, y)
   const step = 0.58;
   ctx.lineCap = 'round';
 
@@ -129,7 +167,7 @@ function drawIronFilings(canvas, svgEl, magnets) {
       const alpha = clamp(0.14 + Math.log1p(f.magnitude) * 0.28, 0.14, 0.68);
       const halfSeg = 5.5;
       const ux = f.bx / f.magnitude;
-      const uy = -f.by / f.magnitude; // SVG y down
+      const uy = -f.by / f.magnitude;
 
       ctx.strokeStyle = `rgba(51, 65, 85, ${alpha.toFixed(2)})`;
       ctx.lineWidth = 1.6;
@@ -159,7 +197,7 @@ export const view21Magnet = {
       { color: '#dc2626', text: 'N 極' },
       { color: '#2563eb', text: 'S 極' },
       { color: '#7c3aed', text: '磁力線（外 N→S）' },
-      { color: '#475569', text: '鐵粉切線' },
+      { color: '#4f46e5', text: '↻ 自由旋轉把手' },
     ];
   },
   usesPlayback(state) {
@@ -199,7 +237,6 @@ export const view21Magnet = {
       return renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store });
     }
 
-    // 2-1A Field Lines + Iron Filings + Draggable Magnets & Compasses (1..6)
     if (cfg.showFilings) {
       drawIronFilings(canvasEl, svgEl, cfg.magnets);
     } else {
@@ -217,7 +254,7 @@ export const view21Magnet = {
             return `${idx === 0 ? 'M' : 'L'}${sp.x.toFixed(1)},${sp.y.toFixed(1)}`;
           })
           .join(' ');
-        fieldSvg += `<path d="${d}" fill="none" stroke="#7c3aed" stroke-width="1.75" opacity="0.72" />`;
+        fieldSvg += `<path d="${d}" fill="none" stroke="#7c3aed" stroke-width="1.7" opacity="0.72" />`;
         for (const a of line.arrows) {
           const sp = worldToSvg(a.x, a.y, ORIGIN, SCALE);
           const deg = -(a.angleRad * 180) / Math.PI;
@@ -226,6 +263,7 @@ export const view21Magnet = {
       }
     }
 
+    const handlesSvg = cfg.magnets.map((m) => renderRotateHandleSvg(m)).join('');
     const magnetsSvg = cfg.magnets.map((m) => (m.type === 'u' ? renderUMagnetSvg(m) : renderBarMagnetSvg(m))).join('');
 
     let zeroFound = false;
@@ -248,24 +286,93 @@ export const view21Magnet = {
       )
       .join('');
 
-    const addPillX = 728;
-    const addPillY = 14;
+    const addMagPillX = 596;
+    const addCompPillX = 734;
+    const pillY = 14;
 
     svgEl.innerHTML = `
       ${svgDefs()}
       <g>${fieldSvg}</g>
+      <g>${handlesSvg}</g>
       <g>${magnetsSvg}</g>
       <g>${compassesSvg}</g>
-      ${renderAddCompassPill(addPillX, addPillY, cfg.compasses.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
-      <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳磁鐵或磁針觀察轉動；點擊磁鐵翻轉或換組合</text>
+      ${renderAddMagnetPill(addMagPillX, pillY, cfg.magnets.length, MAX_MAGNETS)}
+      ${renderAddCompassPill(addCompPillX, pillY, cfg.compasses.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+      <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳磁鐵平移、拖曳 ↻ 把手自由旋轉；點擊磁鐵翻轉極性或移除，可自由新增多顆磁鐵與磁針</text>
     `;
 
     // Build hit targets
     const targets = [
       {
+        id: 'm21-add-magnet',
+        label: `新增磁鐵（目前 ${cfg.magnets.length} / ${MAX_MAGNETS} 顆）`,
+        svgRect: { x: addMagPillX, y: pillY - 2, width: 128, height: 44 },
+        zIndex: 7,
+        onTap: (el) => {
+          const buildSpec = () => {
+            const curCfg = store.getState().labs['2-1'].config;
+            const full = curCfg.magnets.length >= MAX_MAGNETS;
+            return {
+              id: 'pop-m21-add-mag',
+              title: `磁鐵管理（${curCfg.magnets.length}/${MAX_MAGNETS}）`,
+              rebuild: buildSpec,
+              groups: [
+                {
+                  label: full ? '已達上限（可點擊任一磁鐵移除）' : '直接新增一顆磁鐵',
+                  options: full
+                    ? [{ text: '磁鐵已滿 (6/6)', closeAfter: true, onClick: () => {} }]
+                    : [
+                        {
+                          text: '＋ 新增條形磁鐵',
+                          closeAfter: true,
+                          onClick: () => store.addMagnet('bar'),
+                        },
+                        {
+                          text: '＋ 新增 U 形磁鐵',
+                          closeAfter: true,
+                          onClick: () => store.addMagnet('u'),
+                        },
+                      ],
+                },
+                {
+                  label: '快速經典組合',
+                  options: [
+                    {
+                      text: '單磁棒',
+                      active: curCfg.magnetSetup === 'single-bar',
+                      closeAfter: true,
+                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'single-bar')),
+                    },
+                    {
+                      text: '異名極相對',
+                      active: curCfg.magnetSetup === 'unlike-bars',
+                      closeAfter: true,
+                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'unlike-bars')),
+                    },
+                    {
+                      text: '同名極相對',
+                      active: curCfg.magnetSetup === 'like-bars',
+                      closeAfter: true,
+                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'like-bars')),
+                    },
+                    {
+                      text: 'U 形磁鐵',
+                      active: curCfg.magnetSetup === 'u-magnet',
+                      closeAfter: true,
+                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'u-magnet')),
+                    },
+                  ],
+                },
+              ],
+            };
+          };
+          popover.open(el, buildSpec());
+        },
+      },
+      {
         id: 'm21-add-compass',
         label: `新增磁針（目前 ${cfg.compasses.length} / ${COMPASS_DYNAMICS.MAX_COMPASSES} 顆）`,
-        svgRect: { x: addPillX, y: addPillY - 2, width: 136, height: 44 },
+        svgRect: { x: addCompPillX, y: pillY - 2, width: 128, height: 44 },
         zIndex: 7,
         onTap: () => store.addCompass('2-1'),
       },
@@ -273,11 +380,16 @@ export const view21Magnet = {
 
     for (const mag of cfg.magnets) {
       const sp = worldToSvg(mag.x, mag.y, ORIGIN, SCALE);
-      const boxW = mag.type === 'u' ? 160 : 152;
-      const boxH = mag.type === 'u' ? 128 : 54;
+      const localHalfW = (mag.halfLength ?? (mag.type === 'u' ? 1.75 : 1.65)) * SCALE;
+      const localHalfH = mag.type === 'u' ? ((mag.armHalfSep ?? 1.15) * SCALE + 16) : 22;
+      const ca = Math.abs(Math.cos(mag.angle || 0));
+      const sa = Math.abs(Math.sin(mag.angle || 0));
+      const boxW = Math.max(58, (localHalfW * ca + localHalfH * sa) * 1.75);
+      const boxH = Math.max(54, (localHalfW * sa + localHalfH * ca) * 1.75);
+
       targets.push({
         id: `m21-${mag.id}`,
-        label: `磁鐵（拖曳移動，點擊改極性或旋轉）`,
+        label: '磁鐵本體（拖曳平移，點擊翻轉極性、切換形狀或移除）',
         svgRect: { x: sp.x - boxW / 2, y: sp.y - boxH / 2, width: boxW, height: boxH },
         zIndex: 2,
         draggable: true,
@@ -314,60 +426,50 @@ export const view21Magnet = {
           const buildSpec = () => {
             const curCfg = store.getState().labs['2-1'].config;
             const curMag = curCfg.magnets.find((m) => m.id === mag.id) || curCfg.magnets[0];
+            const manageOpts = [
+              {
+                text: '翻轉 N ↔ S',
+                onClick: () =>
+                  store.update((s) => {
+                    const m = s.labs['2-1'].config.magnets.find((x) => x.id === curMag.id);
+                    if (m) m.flipped = !m.flipped;
+                  }),
+              },
+              {
+                text: curMag.type === 'u' ? '改為條形磁鐵' : '改為 U 形磁鐵',
+                onClick: () =>
+                  store.update((s) => {
+                    const m = s.labs['2-1'].config.magnets.find((x) => x.id === curMag.id);
+                    if (!m) return;
+                    if (m.type === 'u') {
+                      m.type = 'bar';
+                      m.halfLength = 1.55;
+                    } else {
+                      m.type = 'u';
+                      m.halfLength = 1.65;
+                      m.armHalfSep = 1.05;
+                    }
+                    s.labs['2-1'].config.magnetSetup = 'custom';
+                  }),
+              },
+            ];
+            if (curCfg.magnets.length > MIN_MAGNETS) {
+              manageOpts.push({
+                text: '移除此磁鐵',
+                danger: true,
+                closeAfter: true,
+                onClick: () => store.removeMagnet(curMag.id),
+              });
+            }
+
             return {
               id: `pop-${mag.id}`,
-              title: '磁鐵設定',
+              title: '磁鐵設定（旋轉請直接拖曳 ↻ 把手）',
               rebuild: buildSpec,
               groups: [
                 {
-                  label: '磁極與角度',
-                  options: [
-                    {
-                      text: '翻轉 N ↔ S',
-                      onClick: () =>
-                        store.update((s) => {
-                          const m = s.labs['2-1'].config.magnets.find((x) => x.id === curMag.id);
-                          if (m) m.flipped = !m.flipped;
-                        }),
-                    },
-                    {
-                      text: '旋轉 +45°',
-                      onClick: () =>
-                        store.update((s) => {
-                          const m = s.labs['2-1'].config.magnets.find((x) => x.id === curMag.id);
-                          if (m) m.angle = (m.angle - Math.PI / 4) % (2 * Math.PI);
-                        }),
-                    },
-                  ],
-                },
-                {
-                  label: '切換磁鐵組合',
-                  options: [
-                    {
-                      text: '單磁棒',
-                      active: curCfg.magnetSetup === 'single-bar',
-                      closeAfter: true,
-                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'single-bar')),
-                    },
-                    {
-                      text: '異名極相對',
-                      active: curCfg.magnetSetup === 'unlike-bars',
-                      closeAfter: true,
-                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'unlike-bars')),
-                    },
-                    {
-                      text: '同名極相對',
-                      active: curCfg.magnetSetup === 'like-bars',
-                      closeAfter: true,
-                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'like-bars')),
-                    },
-                    {
-                      text: 'U 形磁鐵',
-                      active: curCfg.magnetSetup === 'u-magnet',
-                      closeAfter: true,
-                      onClick: () => store.update((s) => applyPresetSetup(s.labs['2-1'].config, 'u-magnet')),
-                    },
-                  ],
+                  label: '磁極與形狀',
+                  options: manageOpts,
                 },
                 {
                   label: '視覺圖層',
@@ -390,6 +492,47 @@ export const view21Magnet = {
           popover.open(el, buildSpec());
         },
       });
+
+      // Direct 360-deg free rotation handle (no button needed!)
+      const hPos = getRotateHandlePos(mag);
+      targets.push({
+        id: `m21-rot-${mag.id}`,
+        label: '磁鐵旋轉把手（拖曳 360° 自由旋轉）',
+        svgRect: { x: hPos.x - 22, y: hPos.y - 22, width: 44, height: 44 },
+        zIndex: 5,
+        draggable: true,
+        onDragStart: () => {
+          rotatingMagnetId = mag.id;
+          return { angle: mag.angle };
+        },
+        onDragMove: (svgPt) => {
+          const wNow = svgToWorld(svgPt.x, svgPt.y, ORIGIN, SCALE);
+          store.update((s) => {
+            const targetMag = s.labs['2-1'].config.magnets.find((m) => m.id === mag.id);
+            if (!targetMag) return;
+            const raw = Math.atan2(wNow.y - targetMag.y, wNow.x - targetMag.x);
+            targetMag.angle = targetMag.type === 'u' ? raw + Math.PI : raw;
+          });
+        },
+        onDragEnd: () => {
+          rotatingMagnetId = null;
+          store.update(() => {});
+        },
+        onDragCancel: (snap) => {
+          rotatingMagnetId = null;
+          if (!snap) return;
+          store.update((s) => {
+            const targetMag = s.labs['2-1'].config.magnets.find((m) => m.id === mag.id);
+            if (targetMag) targetMag.angle = snap.angle;
+          });
+        },
+        onKeyNudge: (dx) => {
+          store.update((s) => {
+            const targetMag = s.labs['2-1'].config.magnets.find((m) => m.id === mag.id);
+            if (targetMag) targetMag.angle -= dx * 0.45;
+          });
+        },
+      });
     }
 
     for (const comp of compassInfos) {
@@ -397,7 +540,7 @@ export const view21Magnet = {
         id: `m21-${comp.id}`,
         label: `${comp.label}（拖曳探測磁場方向，點擊移至中央或移除）`,
         svgRect: { x: comp.sp.x - 26, y: comp.sp.y - 26, width: 52, height: 52 },
-        zIndex: 4,
+        zIndex: 6,
         draggable: true,
         onDragStart: () => ({ x: comp.x, y: comp.y }),
         onDragMove: (svgPt, startSvg, snap) => {
@@ -472,15 +615,15 @@ export const view21Magnet = {
       status: zeroFound ? STATUS.ZERO : STATUS.ACTIVE,
       text: zeroFound
         ? '偵測到磁場相消零點（|B| ≈ 0），該處磁針不受磁力矩、維持原指向'
-        : `磁針數 ${cfg.compasses.length}/6｜磁力線由 N 出發繞回 S 且不相交（磁針 1 場強 ≈ ${primary.f.magnitude.toFixed(2)}）`,
+        : `磁鐵 ${cfg.magnets.length}/${MAX_MAGNETS} 顆｜磁針 ${cfg.compasses.length}/6 顆｜拖曳 ↻ 把手可自由旋轉（磁針 1 場強 ≈ ${primary.f.magnitude.toFixed(2)}）`,
     };
   },
   infoHtml: `
     <h3>磁鐵與磁場</h3>
     <ul>
+      <li><strong>多磁鐵與自由旋轉</strong>：可自由新增至 6 顆條形或 U 形磁鐵，拖曳本體移動位置、拖曳 <code>↻</code> 把手即可 360° 連續旋轉，即時觀察磁場疊加。</li>
       <li><strong>磁力線性質</strong>：外部由 N 極出發繞回 S 極，任兩條磁力線永不相交；愈密處磁場愈強。</li>
-      <li><strong>磁針方向</strong>：磁針 N 極（紅色尖端）指向該處磁力線切線方向。</li>
-      <li><strong>零場點</strong>：兩同名極正中央磁場相消（<code>|B| ≈ 0</code>），磁針不受磁力矩而維持原方向。</li>
+      <li><strong>零場點</strong>：同名極相對或場強相消處（<code>|B| ≈ 0</code>），磁針不受磁力矩而維持原方向。</li>
       <li><strong>磁化與磁性保持</strong>：鐵製迴紋針為暫時磁鐵，移離磁鐵後消磁掉落；鋼釘為永久磁鐵，移離後仍保留磁性；橡皮筋為非磁性物質。</li>
     </ul>
     <div class="drawer-note">模型界線：磁場採二維偶極／磁極疊加示意模型（忽略地球磁場與鐵磁非線性磁滯飽和），磁場強度為相對比例單位。</div>
@@ -493,7 +636,6 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
   const d = evalRes.derived;
 
   const cx = 440;
-  // Map magnetY (1.7 .. 5.2) to SVG Y (215 .. 78)
   const magSvgY = 235 - (cfg.magnetY - 1.5) * 44;
   const objTopSvgY = 248;
   const objH = 62;
@@ -508,7 +650,6 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
     cfg.material === 'iron' ? '鐵製迴紋針（暫時磁鐵）' : cfg.material === 'steel' ? '鋼釘（永久磁鐵）' : '橡皮筋（非磁性）';
   const matColor = cfg.material === 'iron' ? '#64748b' : cfg.material === 'steel' ? '#334155' : '#eab308';
 
-  // Draw 3 paperclips below object: held ones hang vertically in chain, dropped ones rest on tray
   let clipsSvg = '';
   for (let i = 0; i < 3; i++) {
     const isHeld = i < d.clipsHeld;
@@ -531,7 +672,6 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
     }
   }
 
-  // Induced pole badges on test object
   const poleBadges =
     d.topPole && d.bottomPole
       ? `
@@ -542,17 +682,14 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
       `
       : '';
 
-  // Magnetization meter bar on right
   const mPct = Math.round(Math.abs(d.magnetization) * 100);
   const remPct = Math.round(Math.abs(d.remanence) * 100);
 
   svgEl.innerHTML = `
     ${svgDefs()}
-    <!-- Support stand & tray -->
     <rect x="250" y="418" width="380" height="12" rx="6" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.2" />
     <text x="440" y="446" text-anchor="middle" font-size="11.5" fill="#64748b">上下拖曳磁鐵靠近或移離；點擊下方物件切換材質</text>
 
-    <!-- Draggable Vertical Magnet -->
     <g transform="translate(${cx}, ${magSvgY.toFixed(1)})" filter="url(#soft-shadow)">
       <rect x="-28" y="-56" width="56" height="56" rx="5" fill="${topColor}" stroke="#0f172a" stroke-width="1.6" />
       <rect x="-28" y="0" width="56" height="56" rx="5" fill="${botColor}" stroke="#0f172a" stroke-width="1.6" />
@@ -561,10 +698,8 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
       <text x="42" y="4" font-size="11.5" font-weight="600" fill="#475569">↕ 上下拖曳磁鐵</text>
     </g>
 
-    <!-- Attraction force dashed cue -->
     ${d.attractedToMagnet ? `<line x1="${cx}" y1="${(magSvgY + 58).toFixed(1)}" x2="${cx}" y2="${objTopSvgY - 4}" stroke="#7c3aed" stroke-width="2.5" stroke-dasharray="4 4" />` : ''}
 
-    <!-- Test Object (Iron paperclip / Steel nail / Rubber band) -->
     <g filter="url(#soft-shadow)">
       <rect x="${cx - 18}" y="${objTopSvgY}" width="36" height="${objH}" rx="${cfg.material === 'steel' ? 4 : 16}" fill="${cfg.material === 'rubber' ? 'none' : matColor}" stroke="${matColor}" stroke-width="${cfg.material === 'rubber' ? 6 : 2}" />
       ${cfg.material === 'steel' ? `<rect x="${cx - 26}" y="${objTopSvgY - 6}" width="52" height="9" rx="3" fill="#1e293b" />` : ''}
@@ -572,10 +707,8 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
       ${poleBadges}
     </g>
 
-    <!-- Chain paperclips -->
     <g>${clipsSvg}</g>
 
-    <!-- Magnetization & History Readout Card -->
     <g transform="translate(650, 120)">
       <rect x="0" y="0" width="205" height="142" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
       <text x="14" y="24" font-size="13" font-weight="700" fill="#0f172a">磁化狀態（含歷程）</text>
@@ -602,7 +735,6 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
         const nextY = clamp(snap.magnetY - dySvg / 44, 1.72, 5.2);
         store.update((s) => {
           s.labs['2-1'].config.magnetY = nextY;
-          // Apply small immediate response step during direct manual drag so user feels attraction/drop immediately
           const res = stepMagnetization(s.labs['2-1'].config, s.labs['2-1'].progress, 0.14);
           s.labs['2-1'].progress = res.progress;
         });

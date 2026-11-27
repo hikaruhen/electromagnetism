@@ -9,10 +9,15 @@ import { COMPASS_DYNAMICS, createNeedleState } from '../physics/compassDynamics.
  *   - transient  : open popover / modal freeze state (never corrupts progress)
  */
 
-let nextCompassSeq = 100;
-function makeCompassId(prefix) {
-  nextCompassSeq += 1;
-  return `${prefix}-${nextCompassSeq}`;
+export const MAX_MAGNETS = 6;
+export const MIN_MAGNETS = 1;
+export const MAX_HANDS = 4;
+export const MIN_HANDS = 0;
+
+let nextSeq = 100;
+function makeId(prefix) {
+  nextSeq += 1;
+  return `${prefix}-${nextSeq}`;
 }
 
 export function createInitialState() {
@@ -37,9 +42,10 @@ export function createInitialState() {
       '2-1': {
         subMode: 'field', // 'field' | 'magnetize'
         config: {
-          magnetSetup: 'single-bar', // 'single-bar' | 'unlike-bars' | 'like-bars' | 'u-magnet'
+          magnetSetup: 'single-bar', // 'single-bar' | 'unlike-bars' | 'like-bars' | 'u-magnet' | 'custom'
           showFieldLines: true,
           showFilings: true,
+          // 1..6 freely addable, draggable, & 360-deg rotatable magnets
           magnets: [
             { id: 'mag-1', type: 'bar', x: 0, y: 0, angle: Math.PI, halfLength: 1.65, strength: 1, flipped: false },
           ],
@@ -48,7 +54,7 @@ export function createInitialState() {
             { id: 'comp-1', x: 0, y: 2.35, ...createNeedleState(0) },
             { id: 'comp-2', x: 3.1, y: 0, ...createNeedleState(Math.PI) },
           ],
-          // Activity 2-1 Magnetization
+          // Magnetization submode
           magnetY: 4.2,
           bottomPole: 'N',
           material: 'iron', // 'iron' | 'steel' | 'rubber'
@@ -66,13 +72,13 @@ export function createInitialState() {
           wireView: 'tabletop', // 'tabletop' | 'cross-section'
           wireSwitchClosed: false,
           wireCells: 1,
-          wirePolarity: 1, // +1: S->N (tabletop) or ⊙ out (cross-section)
+          wirePolarity: 1, // +1: S->N on left vertical (or W->E on EW test wire) / ⊙ out in cross-section
           wireOrientation: 'NS', // 'NS' | 'EW'
           earthFieldEnabled: true,
-          // Tabletop compasses (1..6), each independently configurable above/below wire & distance r
+          // Tabletop compasses (1..6), freely placeable on vertical OR horizontal segments, each with above/below & distance r
           selectedTableCompassId: 'wt-1',
           wireTableCompasses: [
-            { id: 'wt-1', placement: 'below', distance: 1.0, alongPos: 0, lateralOffset: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+            { id: 'wt-1', segment: 'left', placement: 'below', distance: 1.0, alongPos: 0, lateralOffset: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
           ],
           // Cross-section compasses (1..6), all draggable, start pointing North normally (never '?')
           wireCrossCompasses: [
@@ -81,10 +87,10 @@ export function createInitialState() {
             { id: 'wc-3', x: -2.4, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
             { id: 'wc-4', x: 0, y: -2.4, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
           ],
-          // Draggable right-hand overlay positions (SVG coords)
-          wireTableHandPos: { x: 774, y: 312 },
-          wireCrossHandPos: { x: 760, y: 268 },
-          solHandPos: { x: 768, y: 268 },
+          // Multi-instance draggable right-hand overlays (0..4 each, SVG coords)
+          wireTableHands: [{ id: 'ht-1', x: 774, y: 312 }],
+          wireCrossHands: [{ id: 'hc-1', x: 760, y: 268 }],
+          solHands: [{ id: 'hs-1', x: 768, y: 268 }],
           // 2-2b Solenoid
           solenoidMode: 'single', // 'single' | 'dual'
           solSwitchClosed: false,
@@ -100,7 +106,7 @@ export function createInitialState() {
             { id: 'sc-1', x: 3.7, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
             { id: 'sc-2', x: -3.7, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
           ],
-          // Dual solenoid (Example 2-4)
+          // Dual solenoid
           leftSwitchClosed: false,
           rightSwitchClosed: false,
           leftPolarity: 1,
@@ -120,17 +126,17 @@ export function createInitialState() {
       '2-3': {
         subMode: 'rail', // 'rail' | 'motor'
         config: {
-          // 2-3A Rail Wire
+          // 2-3A Rail Wire with Horseshoe Magnet
           railSwitchClosed: false,
           railCells: 2,
-          railCurrentPolarity: -1,
-          railFieldMode: 'up', // 'up' | 'down' | 'parallel'
-          railHandPos: { x: 776, y: 286 },
+          railCurrentPolarity: -1, // -1: back->front (-y), +1: front->back (+y)
+          railFieldMode: 'up', // 'up' (bottom N, top S -> B↑) | 'down' (top N, bottom S -> B↓) | 'parallel' (I ∥ B)
+          railHands: [{ id: 'hr-1', x: 776, y: 300 }],
           // 2-3B DC Motor
           motorSwitchClosed: false,
           motorCells: 2,
-          motorPolarity: 1, // +1: right brush +, matches p.57
-          motorMagnet: 'S-N', // 'S-N' (S left, N right, matches p.57) | 'N-S'
+          motorPolarity: 1,
+          motorMagnet: 'S-N',
         },
         progress: {
           rodX: 0,
@@ -143,17 +149,15 @@ export function createInitialState() {
       '2-4': {
         subMode: 'induction', // 'induction' | 'generator'
         config: {
-          // 2-4A Magnet + Coil
-          indPoleDir: -1, // -1: N left, S right (matches Fig 2-25)
-          indTurns: 20, // 10 | 20 | 40
+          indPoleDir: -1,
+          indTurns: 20,
           indWinding: 'front-down',
           indCircuitClosed: true,
-          indAutoMotion: 'manual', // 'manual' | 'slow' | 'fast' | 'co-move'
-          // 2-4B Generator
-          genRingType: 'ac', // 'ac' | 'dc'
-          genMagnet: 'N-S', // 'N-S' | 'S-N'
-          genTurns: 20, // 10 | 20 | 40
-          genOmega: 2.2, // rad/s (0, ±1.2, ±2.2, ±3.8)
+          indAutoMotion: 'manual',
+          genRingType: 'ac',
+          genMagnet: 'N-S',
+          genTurns: 20,
+          genOmega: 2.2,
         },
         progress: {
           magnetX: 3.2,
@@ -175,9 +179,10 @@ export function createInitialState() {
 }
 
 /**
- * Pick the candidate slot farthest from existing compasses so newly added compasses never pile on top of each other.
+ * Pick the candidate slot farthest from existing items so newly added objects never pile on top of each other.
  */
 function pickBestSlot(existing, candidates, distFn) {
+  if (!existing.length) return candidates[0];
   let best = candidates[0];
   let bestMinDist = -1;
   for (const cand of candidates) {
@@ -250,6 +255,141 @@ export function createStore() {
       state.transient.popoverTarget = frozen ? target : null;
       notify();
     },
+    addMagnet(type = 'bar') {
+      const cfg = state.labs['2-1'].config;
+      if (cfg.magnets.length >= MAX_MAGNETS) return false;
+      const slot = pickBestSlot(
+        cfg.magnets,
+        [
+          { x: 0, y: 0 },
+          { x: 3.4, y: 0 },
+          { x: -3.4, y: 0 },
+          { x: 0, y: 2.3 },
+          { x: 0, y: -2.3 },
+          { x: -3.4, y: 2.1 },
+          { x: 3.4, y: -2.1 },
+        ],
+        (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+      );
+      if (type === 'u') {
+        cfg.magnets.push({
+          id: makeId('mag'),
+          type: 'u',
+          x: slot.x,
+          y: slot.y,
+          angle: 0,
+          halfLength: 1.65,
+          armHalfSep: 1.05,
+          strength: 1,
+          flipped: false,
+        });
+      } else {
+        cfg.magnets.push({
+          id: makeId('mag'),
+          type: 'bar',
+          x: slot.x,
+          y: slot.y,
+          angle: 0,
+          halfLength: 1.55,
+          strength: 1,
+          flipped: false,
+        });
+      }
+      cfg.magnetSetup = 'custom';
+      notify();
+      return true;
+    },
+    removeMagnet(id) {
+      const cfg = state.labs['2-1'].config;
+      if (cfg.magnets.length <= MIN_MAGNETS) return false;
+      const idx = cfg.magnets.findIndex((m) => m.id === id);
+      if (idx === -1) return false;
+      cfg.magnets.splice(idx, 1);
+      cfg.magnetSetup = 'custom';
+      notify();
+      return true;
+    },
+    addRightHand(scope) {
+      let list = null;
+      let prefix = 'h';
+      let candidates = [];
+      if (scope === '2-2-table') {
+        list = state.labs['2-2'].config.wireTableHands;
+        prefix = 'ht';
+        candidates =
+          state.labs['2-2'].config.wireOrientation === 'EW'
+            ? [
+                { x: 350, y: 225 },
+                { x: 774, y: 312 },
+                { x: 250, y: 225 },
+                { x: 450, y: 225 },
+              ]
+            : [
+                { x: 480, y: 92 },
+                { x: 350, y: 225 },
+                { x: 774, y: 312 },
+                { x: 480, y: 356 },
+              ];
+      } else if (scope === '2-2-cross') {
+        list = state.labs['2-2'].config.wireCrossHands;
+        prefix = 'hc';
+        candidates = [
+          { x: 760, y: 268 },
+          { x: 420, y: 225 },
+          { x: 112, y: 335 },
+          { x: 760, y: 370 },
+        ];
+      } else if (scope === '2-2-solenoid') {
+        list = state.labs['2-2'].config.solHands;
+        prefix = 'hs';
+        candidates =
+          state.labs['2-2'].config.solenoidMode === 'dual'
+            ? [
+                { x: 260, y: 195 },
+                { x: 620, y: 195 },
+                { x: 768, y: 290 },
+                { x: 440, y: 310 },
+              ]
+            : [
+                { x: 345, y: 202 },
+                { x: 768, y: 268 },
+                { x: 165, y: 202 },
+                { x: 560, y: 268 },
+              ];
+      } else if (scope === '2-3-rail') {
+        list = state.labs['2-3'].config.railHands;
+        prefix = 'hr';
+        candidates = [
+          { x: 776, y: 300 },
+          { x: 430, y: 208 },
+          { x: 640, y: 300 },
+          { x: 280, y: 208 },
+        ];
+      }
+      if (!list || list.length >= MAX_HANDS) return false;
+      const openSlot = candidates.find((cand) =>
+        list.every((ex) => Math.hypot(cand.x - ex.x, cand.y - ex.y) > 85)
+      );
+      const slot = openSlot || pickBestSlot(list, candidates, (a, b) => Math.hypot(a.x - b.x, a.y - b.y));
+      list.push({ id: makeId(prefix), x: slot.x, y: slot.y });
+      state.viewOpts.showRightHandAid = true;
+      notify();
+      return true;
+    },
+    removeRightHand(scope, id) {
+      let list = null;
+      if (scope === '2-2-table') list = state.labs['2-2'].config.wireTableHands;
+      else if (scope === '2-2-cross') list = state.labs['2-2'].config.wireCrossHands;
+      else if (scope === '2-2-solenoid') list = state.labs['2-2'].config.solHands;
+      else if (scope === '2-3-rail') list = state.labs['2-3'].config.railHands;
+
+      if (!list || list.length <= MIN_HANDS) return false;
+      const idx = list.findIndex((h) => h.id === id);
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      notify();
+      return true;
+    },
     addCompass(scope) {
       if (scope === '2-1') {
         const list = state.labs['2-1'].config.compasses;
@@ -266,7 +406,7 @@ export function createStore() {
           ],
           (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
         );
-        list.push({ id: makeCompassId('comp'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
+        list.push({ id: makeId('comp'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
         notify();
         return true;
       }
@@ -274,20 +414,32 @@ export function createStore() {
         const cfg = state.labs['2-2'].config;
         const list = cfg.wireTableCompasses;
         if (list.length >= COMPASS_DYNAMICS.MAX_COMPASSES) return false;
+        const isEW = cfg.wireOrientation === 'EW';
+        const slots = isEW
+          ? [
+              { segment: 'ew', alongPos: 0, placement: 'below', distance: 1.0 },
+              { segment: 'ew', alongPos: 1.0, placement: 'above', distance: 1.0 },
+              { segment: 'ew', alongPos: -1.0, placement: 'above', distance: 1.0 },
+              { segment: 'ew', alongPos: 1.7, placement: 'below', distance: 1.6 },
+              { segment: 'ew', alongPos: -1.7, placement: 'below', distance: 1.6 },
+              { segment: 'ew', alongPos: 0.45, placement: 'above', distance: 1.8 },
+            ]
+          : [
+              { segment: 'left', alongPos: 0, placement: 'below', distance: 1.0 },
+              { segment: 'left', alongPos: 1.0, placement: 'above', distance: 1.0 },
+              { segment: 'top', alongPos: 0, placement: 'above', distance: 1.0 },
+              { segment: 'left', alongPos: -1.0, placement: 'below', distance: 1.8 },
+              { segment: 'top', alongPos: 0.85, placement: 'below', distance: 1.0 },
+              { segment: 'bottom', alongPos: -0.9, placement: 'above', distance: 1.0 },
+            ];
         const slot = pickBestSlot(
           list,
-          [
-            { alongPos: 0, placement: 'below', distance: 1.0 },
-            { alongPos: 0.95, placement: 'above', distance: 1.0 },
-            { alongPos: -0.95, placement: 'below', distance: 2.0 },
-            { alongPos: 1.85, placement: 'above', distance: 2.0 },
-            { alongPos: -1.85, placement: 'above', distance: 1.0 },
-            { alongPos: 0.45, placement: 'below', distance: 1.5 },
-          ],
-          (a, b) => Math.abs(a.alongPos - b.alongPos) + (a.placement === b.placement ? 0 : 0.3)
+          slots,
+          (a, b) => (a.segment === b.segment ? Math.abs(a.alongPos - b.alongPos) : 3.2) + (a.placement === b.placement ? 0 : 0.25)
         );
         const item = {
-          id: makeCompassId('wt'),
+          id: makeId('wt'),
+          segment: slot.segment,
           placement: slot.placement,
           distance: slot.distance,
           alongPos: slot.alongPos,
@@ -314,7 +466,7 @@ export function createStore() {
           ],
           (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
         );
-        list.push({ id: makeCompassId('wc'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
+        list.push({ id: makeId('wc'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
         notify();
         return true;
       }
@@ -333,7 +485,7 @@ export function createStore() {
           ],
           (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
         );
-        list.push({ id: makeCompassId('sc'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
+        list.push({ id: makeId('sc'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
         notify();
         return true;
       }

@@ -112,7 +112,9 @@ export function isInsideMagnetBody(x, y, magnet, pad = 0.06) {
  * Trace smooth non-intersecting RK4 magnetic field lines from every N pole (and backward from S poles if needed).
  * Returns array of polylines: [{ points: [{x, y}, ...], arrows: [{x, y, angleRad}] }]
  */
-export function traceMagneticFieldLines(magnets, bounds = { minX: -9, maxX: 9, minY: -5, maxY: 5 }, seedsPerPole = 10) {
+export function traceMagneticFieldLines(magnets, bounds = { minX: -9, maxX: 9, minY: -5, maxY: 5 }, seedsPerPole) {
+  const effectiveSeeds =
+    seedsPerPole ?? (magnets.length <= 2 ? 10 : magnets.length <= 4 ? 8 : 6);
   const lines = [];
   const step = 0.14;
   const maxSteps = 220;
@@ -177,8 +179,8 @@ export function traceMagneticFieldLines(magnets, bounds = { minX: -9, maxX: 9, m
 
     // Emit around N pole (outward along +B)
     if (nPole) {
-      for (let k = 0; k < seedsPerPole; k++) {
-        const theta = ((k + 0.5) / seedsPerPole) * 2 * Math.PI;
+      for (let k = 0; k < effectiveSeeds; k++) {
+        const theta = ((k + 0.5) / effectiveSeeds) * 2 * Math.PI;
         const sx = nPole.x + 0.52 * Math.cos(theta);
         const sy = nPole.y + 0.52 * Math.sin(theta);
         if (isInsideMagnetBody(sx, sy, mag, 0.01)) continue;
@@ -191,7 +193,7 @@ export function traceMagneticFieldLines(magnets, bounds = { minX: -9, maxX: 9, m
 
     // Also emit inward lines from S pole for open lines reaching boundary (makes single-bar & like-pole diagrams symmetric)
     if (sPole) {
-      const sSeeds = Math.max(6, Math.floor(seedsPerPole * 0.8));
+      const sSeeds = Math.max(5, Math.floor(effectiveSeeds * 0.8));
       for (let k = 0; k < sSeeds; k++) {
         const theta = ((k + 0.5) / sSeeds) * 2 * Math.PI;
         const sx = sPole.x + 0.52 * Math.cos(theta);
