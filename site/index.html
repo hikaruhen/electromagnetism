@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CH2 電與磁互動實驗室｜國中理化 3 下</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='16' height='32' rx='4' fill='%23dc2626'/%3E%3Crect x='16' width='16' height='32' rx='4' fill='%232563eb'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header: 4 Chapter Tabs + Collapsible Info Drawer Toggle -->
+    <header class="top-bar" role="banner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">CH2</span>
+        <span class="brand-title">電與磁實驗室</span>
+      </div>
+
+      <nav class="chapter-tabs" role="tablist" aria-label="章節切換">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="2-1">2-1 磁鐵與磁場</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="2-2">2-2 電流磁效應</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="2-3">2-3 磁力與電動機</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="2-4">2-4 電磁感應</button>
+      </nav>
+
+      <div class="top-actions">
+        <button id="btn-info" class="icon-btn" type="button" aria-expanded="false" aria-controls="info-drawer">
+          原理說明
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Interactive Stage -->
+    <main class="stage-wrap" id="stage-wrap">
+      <!-- Floating sub-mode switcher (top-left) -->
+      <div class="stage-overlay-top">
+        <div id="submode-switch" class="segmented-control" role="group" aria-label="裝置子模式"></div>
+        <div id="stage-legend" class="stage-legend" aria-label="圖例"></div>
+      </div>
+
+      <!-- Main SVG + Canvas Stage -->
+      <div class="canvas-stage" id="canvas-stage">
+        <canvas id="bg-canvas" class="stage-canvas" aria-hidden="true"></canvas>
+        <svg
+          id="lab-svg"
+          class="lab-svg"
+          viewBox="0 0 880 460"
+          preserveAspectRatio="xMidYMid meet"
+          role="img"
+          aria-label="電磁學互動實驗工作區"
+        ></svg>
+        <!-- Aligned HTML Hit-Target Overlay (minimum 44x44 CSS px) -->
+        <div id="hit-layer" class="hit-layer" aria-label="互動操作區"></div>
+      </div>
+
+      <!-- Contextual Object Popover Menu -->
+      <div id="object-popover" class="popover hidden" role="dialog" aria-modal="true" aria-label="物件條件設定"></div>
+    </main>
+
+    <!-- Bottom Compact Control & Status Dock -->
+    <footer class="control-dock" role="contentinfo">
+      <div class="playback-group" id="playback-group">
+        <button id="btn-play" class="ctrl-btn primary" type="button" aria-pressed="false">▶ 播放</button>
+        <button id="btn-slow" class="ctrl-btn" type="button" aria-pressed="false" title="切換慢速觀察">慢速</button>
+        <button id="btn-step" class="ctrl-btn" type="button" title="單步前進">單步</button>
+        <button id="btn-reset" class="ctrl-btn" type="button" title="重設本裝置初始狀態">重設</button>
+      </div>
+
+      <div class="status-strip" id="status-strip" aria-live="polite">
+        <span id="status-badge" class="status-badge stopped">已暫停</span>
+        <span id="status-text" class="status-text">直接拖曳或點擊畫面中的物件開始觀察</span>
+      </div>
+
+      <div class="dock-right">
+        <button id="btn-view-opts" class="ctrl-btn" type="button" aria-expanded="false">檢視設定</button>
+      </div>
+    </footer>
+
+    <!-- Collapsible Principle & Model Notes Drawer -->
+    <aside id="info-drawer" class="info-drawer hidden" role="dialog" aria-modal="true" aria-label="原理與模型界線說明">
+      <div class="drawer-header">
+        <h2 id="drawer-title">原理與操作說明</h2>
+        <button id="btn-close-drawer" class="close-btn" type="button" aria-label="關閉說明">✕</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

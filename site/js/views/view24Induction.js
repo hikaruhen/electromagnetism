@@ -1,0 +1,783 @@
+import { clamp, svgToWorld, worldToSvg } from '../core/coords.js';
+import { evaluateGenerator, evaluateInduction } from '../physics/inductionAndGenerator.js';
+import { INDUCTION_CONSTANTS as IC, STATUS } from '../physics/constants.js';
+import {
+  renderCurrentFlowPath,
+  renderGalvanometer,
+  renderSwitch,
+  svgDefs,
+} from '../ui/svgPrimitives.js';
+
+const ORIGIN = { x: 420, y: 268 };
+const SCALE = 44;
+
+// Track live drag velocity timestamps per pointer drag
+let dragLastTime = 0;
+let isManualDragging = false;
+
+function drawCoilHelix(cx, cy, lenPx, radPx, turns, frontDirY, active, showElectron) {
+  const visTurns = turns <= 10 ? 5 : turns <= 20 ? 8 : 12;
+  const startX = cx - lenPx / 2;
+  const dx = lenPx / visTurns;
+  let back = '';
+  let front = '';
+
+  for (let i = 0; i < visTurns; i++) {
+    const x0 = startX + i * dx;
+    const x1 = x0 + dx;
+    const xm = (x0 + x1) / 2;
+    // 'front-down' winding matching Textbook Fig 2-25 & 2-19
+    back += `<path d="M ${x0.toFixed(1)} ${(cy + radPx).toFixed(1)} C ${(x0 - 4).toFixed(1)} ${(cy - radPx).toFixed(1)}, ${(xm + 4).toFixed(1)} ${(cy - radPx).toFixed(1)}, ${xm.toFixed(1)} ${(cy - radPx).toFixed(1)}" fill="none" stroke="#92400e" stroke-width="4" opacity="0.52" />`;
+    front += `<path d="M ${xm.toFixed(1)} ${(cy - radPx).toFixed(1)} C ${(xm + 8).toFixed(1)} ${(cy - radPx).toFixed(1)}, ${(x1 + 4).toFixed(1)} ${(cy + radPx).toFixed(1)}, ${x1.toFixed(1)} ${(cy + radPx).toFixed(1)}" fill="none" stroke="#d97706" stroke-width="5" stroke-linecap="round" />`;
+
+    if (active && i % 2 === 1 && frontDirY !== 0) {
+      const ay1 = frontDirY > 0 ? cy + 12 : cy - 12;
+      const ay2 = frontDirY > 0 ? cy - 12 : cy + 12;
+      const ax = xm + dx * 0.25;
+      front += `<line x1="${ax.toFixed(1)}" y1="${ay1}" x2="${ax.toFixed(1)}" y2="${ay2}" stroke="#059669" stroke-width="2.6" marker-end="url(#arrow-i)" />`;
+      if (showElectron) {
+        front += `<line x1="${(ax + 7).toFixed(1)}" y1="${ay2}" x2="${(ax + 7).toFixed(1)}" y2="${ay1}" stroke="#d97706" stroke-width="2" marker-end="url(#arrow-e)" />`;
+      }
+    }
+  }
+  return { back, front };
+}
+
+function renderInductionSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover, store }) {
+  const c2d = canvasEl.getContext('2d');
+  c2d.clearRect(0, 0, canvasEl.width, canvasEl.height);
+
+  const cfg = lab.config;
+  const prog = lab.progress;
+  const showE = state.viewOpts.showElectronFlow;
+
+  const ev = evaluateInduction(
+    {
+      poleDir: cfg.indPoleDir,
+      turns: cfg.indTurns,
+      winding: cfg.indWinding,
+      circuitClosed: cfg.indCircuitClosed,
+    },
+    prog
+  );
+
+  const coilSp = worldToSvg(prog.coilX, prog.coilY, ORIGIN, SCALE);
+  const magSp = worldToSvg(prog.magnetX, prog.magnetY, ORIGIN, SCALE);
+  const coilLenPx = 152;
+  const coilRadPx = 42;
+  const magLenPx = IC.MAGNET_HALF_LENGTH * 2 * SCALE;
+  const magH = 38;
+
+  const galvoX = coilSp.x;
+  const galvoY = 104;
+  const swX = coilSp.x + 112;
+  const swY = 104;
+
+  const { back, front } = drawCoilHelix(
+    coilSp.x,
+    coilSp.y,
+    coilLenPx,
+    coilRadPx,
+    cfg.indTurns,
+    ev.frontCurrentDirY,
+    ev.hasCurrent,
+    showE
+  );
+
+  // Leads from coil to galvanometer G and switch
+  const leadL = coilSp.x - coilLenPx / 2;
+  const leadR = coilSp.x + coilLenPx / 2;
+  const wireD = `M ${leadL.toFixed(1)} ${(coilSp.y + coilRadPx).toFixed(1)} L ${leadL.toFixed(1)} ${galvoY} L ${(galvoX - 42).toFixed(1)} ${galvoY} M ${(galvoX + 42).toFixed(1)} ${galvoY} L ${(swX - 20).toFixed(1)} ${galvoY} M ${(swX + 20).toFixed(1)} ${galvoY} L ${(leadR + 48).toFixed(1)} ${galvoY} L ${(leadR + 48).toFixed(1)} ${(coilSp.y + coilRadPx).toFixed(1)} L ${leadR.toFixed(1)} ${(coilSp.y + coilRadPx).toFixed(1)}`;
+
+  // Induced poles badges on coil ends (only while induced current flows!)
+  const coilPoleBadges =
+    ev.hasCurrent && ev.inducedLeftPole
+      ? `
+        <circle cx="${(leadL - 16).toFixed(1)}" cy="${coilSp.y - 52}" r="14" fill="${ev.inducedLeftPole === 'N' ? '#dc2626' : '#2563eb'}" />
+        <text x="${(leadL - 16).toFixed(1)}" y="${coilSp.y - 47}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${ev.inducedLeftPole}</text>
+        <circle cx="${(leadR + 16).toFixed(1)}" cy="${coilSp.y - 52}" r="14" fill="${ev.inducedRightPole === 'N' ? '#dc2626' : '#2563eb'}" />
+        <text x="${(leadR + 16).toFixed(1)}" y="${coilSp.y - 47}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${ev.inducedRightPole}</text>
+        <text x="${coilSp.x.toFixed(1)}" y="${coilSp.y - 54}" text-anchor="middle" font-size="11" font-weight="700" fill="#059669">感應磁極（冷次定律）</text>
+      `
+      : '';
+
+  // Magnet field lines preview attached to bar magnet
+  const nOnLeft = cfg.indPoleDir < 0;
+  const leftFill = nOnLeft ? '#dc2626' : '#2563eb';
+  const rightFill = nOnLeft ? '#2563eb' : '#dc2626';
+  const leftLbl = nOnLeft ? 'N' : 'S';
+  const rightLbl = nOnLeft ? 'S' : 'N';
+
+  const magFieldPreview = `
+    <g transform="translate(${magSp.x.toFixed(1)}, ${magSp.y.toFixed(1)})" opacity="0.45">
+      <path d="M ${-magLenPx / 2} -12 C ${-magLenPx / 2 - 55} -68, ${magLenPx / 2 + 55} -68, ${magLenPx / 2} -12" fill="none" stroke="#7c3aed" stroke-width="1.6" />
+      <path d="M ${-magLenPx / 2} 12 C ${-magLenPx / 2 - 55} 68, ${magLenPx / 2 + 55} 68, ${magLenPx / 2} 12" fill="none" stroke="#7c3aed" stroke-width="1.6" />
+      <line x1="${-magLenPx / 2 - 42}" y1="0" x2="${-magLenPx / 2 - 6}" y2="0" stroke="#7c3aed" stroke-width="1.8" />
+      <line x1="${magLenPx / 2 + 6}" y1="0" x2="${magLenPx / 2 + 42}" y2="0" stroke="#7c3aed" stroke-width="1.8" />
+    </g>
+  `;
+
+  const autoLabel =
+    cfg.indAutoMotion === 'manual'
+      ? '手動拖曳'
+      : cfg.indAutoMotion === 'slow'
+        ? '自動：慢速往返'
+        : cfg.indAutoMotion === 'fast'
+          ? '自動：快速往返'
+          : '自動：等速同移';
+
+  const isPausedAuto = cfg.indAutoMotion !== 'manual' && !store.isSimulationRunning();
+
+  svgEl.innerHTML = `
+    ${svgDefs()}
+    <!-- Track guideline -->
+    <line x1="65" y1="${ORIGIN.y}" x2="815" y2="${ORIGIN.y}" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="6 5" />
+
+    <!-- Coil circuit leads & galvanometer -->
+    <path d="${wireD}" fill="none" stroke="#b45309" stroke-width="3.6" stroke-linejoin="round" />
+    ${renderCurrentFlowPath(wireD, ev.hasCurrent, prog.flowPhase, {
+      showElectron: showE,
+      reverse: ev.galvoCurrentMa > 0,
+    })}
+    ${renderGalvanometer(galvoX, galvoY, 40, ev.galvoAngleDeg, ev.galvoCurrentMa, {
+      paused: isPausedAuto,
+      openCircuit: !cfg.indCircuitClosed,
+    })}
+    ${renderSwitch(swX, swY, cfg.indCircuitClosed, cfg.indCircuitClosed ? '通路' : '斷路')}
+
+    <!-- Back coil turns -->
+    <rect x="${(coilSp.x - coilLenPx / 2).toFixed(1)}" y="${(coilSp.y - coilRadPx + 5).toFixed(1)}" width="${coilLenPx}" height="${(coilRadPx - 5) * 2}" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4" opacity="0.7" />
+    ${back}
+
+    <!-- Bar Magnet (passes cleanly INSIDE coil between back and front loops!) -->
+    ${magFieldPreview}
+    <g transform="translate(${magSp.x.toFixed(1)}, ${magSp.y.toFixed(1)})" filter="url(#soft-shadow)">
+      <rect x="${(-magLenPx / 2).toFixed(1)}" y="${-magH / 2}" width="${(magLenPx / 2).toFixed(1)}" height="${magH}" rx="5" fill="${leftFill}" stroke="#0f172a" stroke-width="1.6" />
+      <rect x="0" y="${-magH / 2}" width="${(magLenPx / 2).toFixed(1)}" height="${magH}" rx="5" fill="${rightFill}" stroke="#0f172a" stroke-width="1.6" />
+      <text x="${(-magLenPx / 4).toFixed(1)}" y="6" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">${leftLbl}</text>
+      <text x="${(magLenPx / 4).toFixed(1)}" y="6" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">${rightLbl}</text>
+      <text x="0" y="34" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">磁棒（拖曳／點翻轉）</text>
+    </g>
+
+    <!-- Front coil turns & induced pole badges -->
+    ${front}
+    ${coilPoleBadges}
+    <text x="${coilSp.x.toFixed(1)}" y="${coilSp.y + coilRadPx + 22}" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">
+      線圈（N = ${cfg.indTurns} 匝，可拖曳）
+    </text>
+
+    <!-- Readout Card -->
+    <g transform="translate(664, 24)">
+      <rect x="0" y="0" width="198" height="148" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+      <text x="12" y="23" font-size="13" font-weight="700" fill="#0f172a">電磁感應即時數據</text>
+      <text x="12" y="45" font-size="11.5" fill="#475569">模式：${autoLabel}</text>
+      <text x="12" y="67" font-size="12" fill="#334155">相對速率 |v|：${ev.relSpeed.toFixed(1)}</text>
+      <text x="12" y="89" font-size="12" fill="#7c3aed">磁通量 Φ：${ev.flux.toFixed(1)}</text>
+      <text x="12" y="111" font-size="12" fill="#059669">感應電流：${ev.galvoCurrentMa >= 0 ? '+' : ''}${ev.galvoCurrentMa.toFixed(1)} mA</text>
+      <text x="12" y="133" font-size="11" fill="#64748b">點磁棒可切慢／快／同移自動演示</text>
+    </g>
+
+    <text x="16" y="446" font-size="12" fill="#64748b">提示：直接左右或上下拖曳「磁棒」進出線圈，或拖曳「線圈」靠近磁棒；點線圈換匝數 N，點磁棒翻轉極性或切自動比較</text>
+  `;
+
+  hitLayer.setTargets([
+    {
+      id: 'i24-switch',
+      label: `線圈開關（點擊切換${cfg.indCircuitClosed ? '斷路' : '通路'}）`,
+      svgRect: { x: swX - 36, y: swY - 24, width: 72, height: 48 },
+      zIndex: 6,
+      onTap: () => store.update((s) => { s.labs['2-4'].config.indCircuitClosed = !s.labs['2-4'].config.indCircuitClosed; }),
+    },
+    {
+      id: 'i24-magnet',
+      label: '條形磁棒（拖曳移動產生感應電流，點擊翻轉 N／S 或選自動慢／快演示）',
+      svgRect: { x: magSp.x - magLenPx / 2, y: magSp.y - 26, width: magLenPx, height: 52 },
+      zIndex: 5,
+      draggable: true,
+      onDragStart: () => {
+        isManualDragging = true;
+        dragLastTime = performance.now();
+        return { magnetX: prog.magnetX, magnetY: prog.magnetY };
+      },
+      onDragMove: (svgPt, startSvg, snap) => {
+        const now = performance.now();
+        const dt = Math.max(0.012, (now - dragLastTime) / 1000);
+        dragLastTime = now;
+        const wNow = svgToWorld(svgPt.x, svgPt.y, ORIGIN, SCALE);
+        const wStart = svgToWorld(startSvg.x, startSvg.y, ORIGIN, SCALE);
+        const targetX = clamp(snap.magnetX + (wNow.x - wStart.x), -7.6, 8.2);
+        const targetY = clamp(snap.magnetY + (wNow.y - wStart.y), -2.2, 2.5);
+
+        store.update((s) => {
+          const p = s.labs['2-4'].progress;
+          s.labs['2-4'].config.indAutoMotion = 'manual';
+          const vx = clamp((targetX - p.magnetX) / dt, -14, 14);
+          const vy = clamp((targetY - p.magnetY) / dt, -14, 14);
+          p.magnetVx = p.magnetVx * 0.4 + vx * 0.6;
+          p.magnetVy = p.magnetVy * 0.4 + vy * 0.6;
+          p.magnetX = targetX;
+          p.magnetY = targetY;
+          p.coilVx = 0;
+          p.coilVy = 0;
+        });
+      },
+      onDragEnd: () => {
+        isManualDragging = false;
+      },
+      onDragCancel: (snap) => {
+        isManualDragging = false;
+        if (!snap) return;
+        store.update((s) => {
+          s.labs['2-4'].progress.magnetX = snap.magnetX;
+          s.labs['2-4'].progress.magnetY = snap.magnetY;
+          s.labs['2-4'].progress.magnetVx = 0;
+          s.labs['2-4'].progress.magnetVy = 0;
+        });
+      },
+      onKeyNudge: (dx, dy) => {
+        store.update((s) => {
+          const p = s.labs['2-4'].progress;
+          s.labs['2-4'].config.indAutoMotion = 'manual';
+          p.magnetX = clamp(p.magnetX + dx * 1.1, -7.6, 8.2);
+          p.magnetY = clamp(p.magnetY + dy * 1.1, -2.2, 2.5);
+          p.magnetVx = dx * 9;
+          p.magnetVy = dy * 9;
+        });
+      },
+      onTap: (el) => {
+        const buildSpec = () => {
+          const c = store.getState().labs['2-4'].config;
+          return {
+            id: 'pop-i24-mag',
+            title: '磁棒與移動方式（活動 2-4）',
+            rebuild: buildSpec,
+            groups: [
+              {
+                label: '磁棒極性',
+                options: [
+                  {
+                    text: 'N 左・S 右（圖 2-25）',
+                    active: c.indPoleDir < 0,
+                    onClick: () => store.update((s) => { s.labs['2-4'].config.indPoleDir = -1; }),
+                  },
+                  {
+                    text: 'S 左・N 右（反轉磁極）',
+                    active: c.indPoleDir > 0,
+                    onClick: () => store.update((s) => { s.labs['2-4'].config.indPoleDir = 1; }),
+                  },
+                ],
+              },
+              {
+                label: '運動方式（選自動後按 ▶ 播放比較）',
+                options: [
+                  {
+                    text: '手動拖曳',
+                    active: c.indAutoMotion === 'manual',
+                    onClick: () => store.update((s) => { s.labs['2-4'].config.indAutoMotion = 'manual'; }),
+                  },
+                  {
+                    text: '自動慢速',
+                    active: c.indAutoMotion === 'slow',
+                    onClick: () => store.update((s) => { s.labs['2-4'].config.indAutoMotion = 'slow'; s.labs['2-4'].progress.magnetY = 0; }),
+                  },
+                  {
+                    text: '自動快速',
+                    active: c.indAutoMotion === 'fast',
+                    onClick: () => store.update((s) => { s.labs['2-4'].config.indAutoMotion = 'fast'; s.labs['2-4'].progress.magnetY = 0; }),
+                  },
+                  {
+                    text: '兩者等速同移',
+                    active: c.indAutoMotion === 'co-move',
+                    onClick: () => store.update((s) => { s.labs['2-4'].config.indAutoMotion = 'co-move'; s.labs['2-4'].progress.magnetY = 0; }),
+                  },
+                ],
+              },
+            ],
+          };
+        };
+        popover.open(el, buildSpec());
+      },
+    },
+    {
+      id: 'i24-coil',
+      label: '線圈（左右拖曳移動線圈，點擊更改總匝數 N）',
+      svgRect: { x: coilSp.x - coilLenPx / 2, y: coilSp.y - coilRadPx - 4, width: coilLenPx, height: coilRadPx * 2 + 8 },
+      zIndex: 4,
+      draggable: true,
+      onDragStart: () => {
+        isManualDragging = true;
+        dragLastTime = performance.now();
+        return { coilX: prog.coilX };
+      },
+      onDragMove: (svgPt, startSvg, snap) => {
+        const now = performance.now();
+        const dt = Math.max(0.012, (now - dragLastTime) / 1000);
+        dragLastTime = now;
+        const dxW = (svgPt.x - startSvg.x) / SCALE;
+        const targetX = clamp(snap.coilX + dxW, -5.8, 3.6);
+        store.update((s) => {
+          const p = s.labs['2-4'].progress;
+          s.labs['2-4'].config.indAutoMotion = 'manual';
+          const vx = clamp((targetX - p.coilX) / dt, -14, 14);
+          p.coilVx = p.coilVx * 0.4 + vx * 0.6;
+          p.coilX = targetX;
+          p.magnetVx = 0;
+          p.magnetVy = 0;
+        });
+      },
+      onDragEnd: () => {
+        isManualDragging = false;
+      },
+      onDragCancel: (snap) => {
+        isManualDragging = false;
+        if (!snap) return;
+        store.update((s) => {
+          s.labs['2-4'].progress.coilX = snap.coilX;
+          s.labs['2-4'].progress.coilVx = 0;
+        });
+      },
+      onKeyNudge: (dx) => {
+        store.update((s) => {
+          const p = s.labs['2-4'].progress;
+          s.labs['2-4'].config.indAutoMotion = 'manual';
+          p.coilX = clamp(p.coilX + dx * 1.1, -5.8, 3.6);
+          p.coilVx = dx * 9;
+        });
+      },
+      onTap: (el) => {
+        const buildSpec = () => {
+          const c = store.getState().labs['2-4'].config;
+          return {
+            id: 'pop-i24-coil',
+            title: '感應線圈設定（課本 p.59）',
+            rebuild: buildSpec,
+            groups: [
+              {
+                label: '線圈總匝數 N（匝數愈多感應電流愈大）',
+                options: [10, 20, 40].map((n) => ({
+                  text: `${n} 匝`,
+                  active: c.indTurns === n,
+                  onClick: () => store.update((s) => { s.labs['2-4'].config.indTurns = n; }),
+                })),
+              },
+            ],
+          };
+        };
+        popover.open(el, buildSpec());
+      },
+    },
+  ]);
+
+  return {
+    badge: ev.status === STATUS.STOPPED ? '斷路' : ev.status === STATUS.ZERO ? '電流 = 0' : '感應電流',
+    status: ev.status,
+    text: ev.reason,
+  };
+}
+
+function drawGeneratorWaveCanvas(canvas, svgEl, history, ringType) {
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return;
+
+  if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+
+  const ctm = svgEl.getScreenCTM();
+  if (!ctm) return;
+
+  const toCanvas = (sx, sy) => {
+    const pt = svgEl.createSVGPoint();
+    pt.x = sx;
+    pt.y = sy;
+    const scr = pt.matrixTransform(ctm);
+    return { x: scr.x - rect.left, y: scr.y - rect.top };
+  };
+
+  // Oscilloscope box in SVG coords: x=546..854, y=218..404
+  const cardTl = toCanvas(546, 218);
+  const cardBr = toCanvas(854, 404);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(cardTl.x, cardTl.y, cardBr.x - cardTl.x, cardBr.y - cardTl.y);
+
+  const tl = toCanvas(554, 248);
+  const br = toCanvas(846, 386);
+  const w = br.x - tl.x;
+  const h = br.y - tl.y;
+  const midY = tl.y + h / 2;
+
+  // Subtle horizontal grid & zero axis
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y + h * 0.12);
+  ctx.lineTo(br.x, tl.y + h * 0.12);
+  ctx.moveTo(tl.x, tl.y + h * 0.88);
+  ctx.lineTo(br.x, tl.y + h * 0.88);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(tl.x, midY);
+  ctx.lineTo(br.x, midY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (history.length < 2) return;
+
+  ctx.strokeStyle = ringType === 'dc' ? '#2563eb' : '#059669';
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const maxSamples = 140;
+  for (let i = 0; i < history.length; i++) {
+    const x = tl.x + (i / (maxSamples - 1)) * w;
+    const norm = clamp(history[i] / IC.GALVO_MAX_MA, -1, 1);
+    const y = midY - norm * (h * 0.42);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+function renderGeneratorSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover, store }) {
+  const cfg = lab.config;
+  const prog = lab.progress;
+  const isRunning = store.isSimulationRunning();
+
+  // Effective omega is 0 when paused (unless user is dragging crank!)
+  const activeOmega = isRunning ? cfg.genOmega : 0;
+  const ev = evaluateGenerator(
+    {
+      ringType: cfg.genRingType,
+      magnetOrientation: cfg.genMagnet,
+      turns: cfg.genTurns,
+      omega: activeOmega,
+    },
+    { thetaRad: prog.genThetaRad }
+  );
+
+  drawGeneratorWaveCanvas(canvasEl, svgEl, prog.genWaveHistory, cfg.genRingType);
+
+  const cx = 250;
+  const cy = 195;
+  const leftIsN = cfg.genMagnet === 'N-S';
+  const leftFill = leftIsN ? '#dc2626' : '#2563eb';
+  const rightFill = leftIsN ? '#2563eb' : '#dc2626';
+  const leftLbl = leftIsN ? 'N' : 'S';
+  const rightLbl = leftIsN ? 'S' : 'N';
+
+  // Field lines passing through coil
+  const bx1 = leftIsN ? cx - 108 : cx + 108;
+  const bx2 = leftIsN ? cx + 108 : cx - 108;
+  let bLines = '';
+  for (const dy of [-50, -25, 0, 25, 50]) {
+    bLines += `<line x1="${bx1}" y1="${cy + dy}" x2="${bx2}" y2="${cy + dy}" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arrow-b)" opacity="0.55" />`;
+  }
+
+  // Rotating coil end-on: theta=0° horizontal (parallel to B), theta=90° vertical (perpendicular to B, max flux)
+  const rCoil = 74;
+  const ax = cx + rCoil * Math.cos(prog.genThetaRad);
+  const ay = cy - rCoil * Math.sin(prog.genThetaRad);
+  const bx = cx - rCoil * Math.cos(prog.genThetaRad);
+  const by = cy + rCoil * Math.sin(prog.genThetaRad);
+
+  // Visual ring widget (clickable to toggle DC split-ring vs AC slip rings!)
+  const ringX = 250;
+  const ringY = 358;
+  const isDC = cfg.genRingType === 'dc';
+  const ringGraphic = isDC
+    ? `
+      <!-- Split-ring commutator (半圓形集電環) -->
+      <path d="M ${ringX - 24} ${ringY - 6} A 24 24 0 0 1 ${ringX + 24} ${ringY - 6}" fill="none" stroke="#d97706" stroke-width="7" />
+      <path d="M ${ringX + 24} ${ringY + 6} A 24 24 0 0 1 ${ringX - 24} ${ringY + 6}" fill="none" stroke="#0d9488" stroke-width="7" />
+      <text x="${ringX}" y="${ringY + 42}" text-anchor="middle" font-size="12" font-weight="700" fill="#1d4ed8">半圓形集電環（直流 DC）</text>
+    `
+    : `
+      <!-- Two full slip rings (雙圓形集電環) -->
+      <circle cx="${ringX - 18}" cy="${ringY}" r="18" fill="none" stroke="#d97706" stroke-width="6" />
+      <circle cx="${ringX + 18}" cy="${ringY}" r="18" fill="none" stroke="#0d9488" stroke-width="6" />
+      <text x="${ringX}" y="${ringY + 42}" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">雙圓形集電環（交流 AC）</text>
+    `;
+
+  // Bulb & Galvanometer on right
+  const galvoX = 625;
+  const galvoY = 110;
+  const bulbX = 775;
+  const bulbY = 110;
+  const bulbGlow = ev.bulbBrightness;
+  const bulbFill = bulbGlow > 0.05 ? `rgba(250, 204, 21, ${(0.25 + bulbGlow * 0.75).toFixed(2)})` : '#f1f5f9';
+
+  // Flux bar indicator (Fig 2-27: 0° -> 0 lines, 45° -> ~71%, 90° -> 100%)
+  const fluxLinesThrough = Math.round(ev.fluxNormalized * 5);
+
+  svgEl.innerHTML = `
+    ${svgDefs()}
+    <!-- Field Magnets -->
+    <g filter="url(#soft-shadow)">
+      <rect x="${cx - 190}" y="${cy - 72}" width="68" height="144" rx="10" fill="${leftFill}" stroke="#0f172a" stroke-width="1.6" />
+      <text x="${cx - 156}" y="${cy + 10}" text-anchor="middle" font-size="26" font-weight="800" fill="#fff">${leftLbl}</text>
+      <rect x="${cx + 122}" y="${cy - 72}" width="68" height="144" rx="10" fill="${rightFill}" stroke="#0f172a" stroke-width="1.6" />
+      <text x="${cx + 156}" y="${cy + 10}" text-anchor="middle" font-size="26" font-weight="800" fill="#fff">${rightLbl}</text>
+    </g>
+
+    ${bLines}
+
+    <!-- Rotating Armature Coil (draggable handle) -->
+    <line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="#f59e0b" stroke-width="9" stroke-linecap="round" />
+    <circle cx="${cx}" cy="${cy}" r="8" fill="#475569" />
+    <circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="13" fill="#ea580c" stroke="#fff" stroke-width="2" />
+    <circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="13" fill="#0d9488" stroke="#fff" stroke-width="2" />
+    <text x="${cx}" y="${cy - 92}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">
+      線圈角度 ${ev.angleDeg.toFixed(0)}°｜穿過磁力線：${fluxLinesThrough} / 5 條（${Math.round(ev.fluxNormalized * 100)}%）
+    </text>
+
+    <!-- Commutator / Slip Rings Selector Box -->
+    <g filter="url(#soft-shadow)">
+      <rect x="${ringX - 108}" y="${ringY - 34}" width="216" height="86" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" />
+      ${ringGraphic}
+    </g>
+
+    <!-- Galvanometer & Light Bulb -->
+    <line x1="${galvoX + 42}" y1="${galvoY}" x2="${bulbX - 28}" y2="${bulbY}" stroke="#b45309" stroke-width="3.5" />
+    ${renderGalvanometer(galvoX, galvoY, 42, ev.galvoAngleDeg, ev.externalCurrentMa, { paused: !isRunning })}
+
+    <g filter="url(#soft-shadow)">
+      ${bulbGlow > 0.08 ? `<circle cx="${bulbX}" cy="${bulbY}" r="${(30 + bulbGlow * 18).toFixed(1)}" fill="#fde047" opacity="${(bulbGlow * 0.45).toFixed(2)}" />` : ''}
+      <circle cx="${bulbX}" cy="${bulbY}" r="26" fill="${bulbFill}" stroke="#475569" stroke-width="2.2" />
+      <path d="M ${bulbX - 8} ${bulbY + 8} L ${bulbX - 4} ${bulbY - 4} L ${bulbX + 4} ${bulbY - 4} L ${bulbX + 8} ${bulbY + 8}" fill="none" stroke="${bulbGlow > 0.1 ? '#b45309' : '#64748b'}" stroke-width="2.2" />
+      <rect x="${bulbX - 11}" y="${bulbY + 24}" width="22" height="10" rx="2" fill="#64748b" />
+      <text x="${bulbX}" y="${bulbY + 50}" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">
+        燈泡 ${bulbGlow > 0.05 ? `(${Math.round(bulbGlow * 100)}%)` : '(熄滅)'}
+      </text>
+    </g>
+
+    <!-- Oscilloscope Frame (transparent fill so vibrant waveform on canvas is unoccluded) -->
+    <g>
+      <rect x="546" y="218" width="308" height="186" rx="12" fill="none" stroke="#cbd5e1" stroke-width="1.8" />
+      <text x="558" y="238" font-size="12.5" font-weight="700" fill="#0f172a">
+        即時輸出電流波形（${isDC ? '直流：單向脈動' : '交流：正負交替'}）
+      </text>
+      <text x="558" y="399" font-size="11" fill="#64748b">轉速 ω = ${cfg.genOmega.toFixed(1)} rad/s｜匝數 N = ${cfg.genTurns}</text>
+    </g>
+
+    <text x="16" y="446" font-size="12" fill="#64748b">提示：按「▶ 播放」或直接拖動線圈旋轉；點「集電環」切換直流／交流；點線圈改轉速／匝數；點場磁鐵翻轉 N／S</text>
+  `;
+
+  hitLayer.setTargets([
+    {
+      id: 'g24-ring',
+      label: '集電環（點擊切換半圓形直流 DC 與雙圓形交流 AC）',
+      svgRect: { x: ringX - 108, y: ringY - 34, width: 216, height: 86 },
+      zIndex: 5,
+      onTap: () =>
+        store.update((s) => {
+          s.labs['2-4'].config.genRingType = s.labs['2-4'].config.genRingType === 'ac' ? 'dc' : 'ac';
+          s.labs['2-4'].progress.genWaveHistory = [];
+        }),
+    },
+    {
+      id: 'g24-magnet',
+      label: '場磁鐵（點擊翻轉 N／S 極）',
+      svgRect: { x: cx - 190, y: cy - 72, width: 68, height: 144 },
+      zIndex: 3,
+      onTap: () =>
+        store.update((s) => {
+          s.labs['2-4'].config.genMagnet = s.labs['2-4'].config.genMagnet === 'N-S' ? 'S-N' : 'N-S';
+        }),
+    },
+    {
+      id: 'g24-coil',
+      label: '發電機線圈（拖曳手搖轉動，點擊調整轉速、反轉或匝數 N）',
+      svgRect: { x: ax - 24, y: ay - 24, width: 48, height: 48 },
+      zIndex: 6,
+      draggable: true,
+      onDragStart: () => ({ thetaRad: prog.genThetaRad, lastTime: performance.now(), lastTheta: prog.genThetaRad }),
+      onDragMove: (svgPt, _startSvg, snap) => {
+        const now = performance.now();
+        const dt = Math.max(0.016, (now - snap.lastTime) / 1000);
+        const nextTheta = Math.atan2(-(svgPt.y - cy), svgPt.x - cx);
+        let dTheta = nextTheta - snap.lastTheta;
+        if (dTheta > Math.PI) dTheta -= 2 * Math.PI;
+        if (dTheta < -Math.PI) dTheta += 2 * Math.PI;
+        snap.lastTime = now;
+        snap.lastTheta = nextTheta;
+        const estOmega = clamp(dTheta / dt, -5, 5);
+        store.update((s) => {
+          const g = s.labs['2-4'];
+          g.progress.genThetaRad = nextTheta;
+          const evDrag = evaluateGenerator(
+            { ringType: g.config.genRingType, magnetOrientation: g.config.genMagnet, turns: g.config.genTurns, omega: estOmega },
+            { thetaRad: nextTheta }
+          );
+          g.progress.genWaveHistory.push(evDrag.externalCurrentMa);
+          if (g.progress.genWaveHistory.length > 140) g.progress.genWaveHistory.shift();
+        });
+      },
+      onDragCancel: (snap) => {
+        if (!snap) return;
+        store.update((s) => { s.labs['2-4'].progress.genThetaRad = snap.thetaRad; });
+      },
+      onTap: (el) => {
+        const buildSpec = () => {
+          const c = store.getState().labs['2-4'].config;
+          return {
+            id: 'pop-g24-coil',
+            title: '發電機轉速與線圈匝數',
+            rebuild: buildSpec,
+            groups: [
+              {
+                label: '轉速 ω（0 為靜止，負值反向轉動）',
+                options: [
+                  { text: '停止 (0)', active: c.genOmega === 0, onClick: () => store.update((s) => { s.labs['2-4'].config.genOmega = 0; }) },
+                  { text: '慢速 (+1.2)', active: c.genOmega === 1.2, onClick: () => store.update((s) => { s.labs['2-4'].config.genOmega = 1.2; }) },
+                  { text: '中速 (+2.2)', active: c.genOmega === 2.2, onClick: () => store.update((s) => { s.labs['2-4'].config.genOmega = 2.2; }) },
+                  { text: '快速 (+3.8)', active: c.genOmega === 3.8, onClick: () => store.update((s) => { s.labs['2-4'].config.genOmega = 3.8; }) },
+                  { text: '反向 (-2.2)', active: c.genOmega === -2.2, onClick: () => store.update((s) => { s.labs['2-4'].config.genOmega = -2.2; }) },
+                ],
+              },
+              {
+                label: '線圈匝數 N',
+                options: [10, 20, 40].map((n) => ({
+                  text: `${n} 匝`,
+                  active: c.genTurns === n,
+                  onClick: () => store.update((s) => { s.labs['2-4'].config.genTurns = n; }),
+                })),
+              },
+            ],
+          };
+        };
+        popover.open(el, buildSpec());
+      },
+    },
+  ]);
+
+  return {
+    badge: ev.status === STATUS.STOPPED ? '靜止' : ev.status === STATUS.ZERO ? '90° 過零' : isDC ? '直流發電' : '交流發電',
+    status: ev.status,
+    text: ev.reason,
+  };
+}
+
+export const view24Induction = {
+  id: '2-4',
+  subModes: [
+    { id: 'induction', label: '磁棒與線圈感應（活動 2-4）' },
+    { id: 'generator', label: '直流／交流發電機（p.60）' },
+  ],
+  legend(state) {
+    const items = [
+      { color: '#dc2626', text: 'N 極' },
+      { color: '#2563eb', text: 'S 極' },
+      { color: '#059669', text: '感應電流 I' },
+    ];
+    if (state.viewOpts.showElectronFlow && state.labs['2-4'].subMode === 'induction') {
+      items.push({ color: '#d97706', text: '電子流 e⁻' });
+    }
+    return items;
+  },
+  usesPlayback(state) {
+    const lab = state.labs['2-4'];
+    if (lab.subMode === 'generator') return true;
+    return lab.config.indAutoMotion !== 'manual';
+  },
+  /**
+   * Called every animation frame even when paused, ONLY to decay manual drag velocity cleanly to 0
+   * once the student stops dragging the magnet or coil.
+   */
+  tickManualDecay(state, dt) {
+    const lab = state.labs['2-4'];
+    if (lab.subMode !== 'induction' || lab.config.indAutoMotion !== 'manual') return false;
+    const p = lab.progress;
+    const speed = Math.hypot(p.magnetVx, p.magnetVy, p.coilVx, p.coilVy);
+    if (speed < 1e-4) return false;
+
+    const now = performance.now();
+    // If finger/mouse paused for > 45ms or released, decay velocity rapidly to 0
+    if (!isManualDragging || now - dragLastTime > 45) {
+      const factor = Math.exp(-16 * dt);
+      p.magnetVx *= factor;
+      p.magnetVy *= factor;
+      p.coilVx *= factor;
+      p.coilVy *= factor;
+      if (Math.hypot(p.magnetVx, p.magnetVy, p.coilVx, p.coilVy) < 0.04) {
+        p.magnetVx = 0;
+        p.magnetVy = 0;
+        p.coilVx = 0;
+        p.coilVy = 0;
+      }
+      p.flowPhase += dt;
+      return true;
+    }
+    return false;
+  },
+  step(state, dt) {
+    const lab = state.labs['2-4'];
+    const cfg = lab.config;
+    const p = lab.progress;
+    p.flowPhase += dt;
+
+    if (lab.subMode === 'induction') {
+      if (cfg.indAutoMotion === 'manual') return;
+      if (cfg.indAutoMotion === 'co-move') {
+        // Both move together at exact same sinusoidal velocity => v_rel = 0 => I = 0!
+        const freq = 2.0;
+        p.autoPhase += dt * freq;
+        const offset = 2.0 * Math.sin(p.autoPhase);
+        const vel = 2.0 * freq * Math.cos(p.autoPhase);
+        p.coilX = -2.2 + offset;
+        p.magnetX = 1.4 + offset;
+        p.coilVx = vel;
+        p.magnetVx = vel;
+        p.magnetVy = 0;
+      } else {
+        const freq = cfg.indAutoMotion === 'fast' ? 3.8 : 1.5;
+        p.autoPhase += dt * freq;
+        const amp = 2.9;
+        const centerX = p.coilX + 2.6;
+        p.magnetX = centerX + amp * Math.cos(p.autoPhase);
+        p.magnetVx = -amp * freq * Math.sin(p.autoPhase);
+        p.magnetVy = 0;
+        p.coilVx = 0;
+      }
+      return;
+    }
+
+    // 2-4B Generator
+    p.genThetaRad += cfg.genOmega * dt;
+    const ev = evaluateGenerator(
+      {
+        ringType: cfg.genRingType,
+        magnetOrientation: cfg.genMagnet,
+        turns: cfg.genTurns,
+        omega: cfg.genOmega,
+      },
+      { thetaRad: p.genThetaRad }
+    );
+    p.genWaveHistory.push(ev.externalCurrentMa);
+    if (p.genWaveHistory.length > 140) p.genWaveHistory.shift();
+  },
+  render(ctx) {
+    const lab = ctx.state.labs['2-4'];
+    if (lab.subMode === 'generator') {
+      return renderGeneratorSubMode({ ...ctx, lab });
+    }
+    return renderInductionSubMode({ ...ctx, lab });
+  },
+  infoHtml: `
+    <h3>2-4 電磁感應與發電機（教材 p.58–61）</h3>
+    <ul>
+      <li><strong>法拉第電磁感應（活動 2-4）</strong>：只要線圈內部的磁力線數目（磁通量）發生變化，封閉線圈就會產生感應電流。磁棒移動、線圈移動或磁棒從線圈旁水平經過皆可產生電流；若兩者靜止或等速同向移動，相對速率為 0，則無感應電流。</li>
+      <li><strong>影響因素</strong>：磁棒與線圈的相對速率愈快、或<strong>線圈總匝數 <code>N</code></strong> 愈多，感應電流愈大；靠近／遠離或反轉磁極都會使感應電流方向相反（冷次定律）。</li>
+      <li><strong>直流與交流發電機（p.60）</strong>：將動能轉為電能。線圈於 <code>0°</code>（平行磁場）時變化率最大、電流最大；於 <code>90°</code>（垂直磁場）時穿過磁力線數最多、瞬間變化率為 0，電流過零。半圓形集電環輸出單向脈動直流電（DC），雙圓形集電環輸出正負交替交流電（AC）。</li>
+    </ul>
+    <div class="drawer-note">模型界線：磁通量採連續有限長磁棒解析互感模型，檢流計讀值以 ±50 mA 示意刻度顯示；未建構線圈自感與渦流阻尼煞車效應。</div>
+  `,
+};

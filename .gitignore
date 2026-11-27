@@ -1,0 +1,12 @@
+# Keep local dev docs, QA records, tests, tools, and textbook materials strictly local
+docs/
+tests/
+tools/
+GEMINI.md
+README.md
+START_PROMPT.md
+package.json
+package-lock.json
+*.pdf
+.DS_Store
+Thumbs.db
