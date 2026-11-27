@@ -65,6 +65,12 @@ export function createInitialState() {
           magnetization: 0,
           remanence: 0,
           clipsHeld: 0,
+          clipAnims: [
+            { x: 376, y: 406, vx: 0, vy: 0, angleDeg: -16, vAng: 0, attached: false },
+            { x: 440, y: 406, vx: 0, vy: 0, angleDeg: 6, vAng: 0, attached: false },
+            { x: 504, y: 406, vx: 0, vy: 0, angleDeg: 20, vAng: 0, attached: false },
+          ],
+          clipSwayTime: 0,
           magnetVelocities: {},
           lastInteractionMode: 'idle',
         },
@@ -104,7 +110,7 @@ export function createInitialState() {
           solTurns: 12,
           solLength: 4.4,
           coreX: 5.0,
-          solEarthEnabled: false,
+          solEarthEnabled: true,
           // Solenoid compasses (1..6), start pointing North normally (never '?')
           solCompasses: [
             { id: 'sc-1', x: 3.7, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },

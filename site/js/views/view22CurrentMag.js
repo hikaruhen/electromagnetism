@@ -1,4 +1,4 @@
-import { clamp, svgToWorld, worldToSvg } from '../core/coords.js';
+import { clamp, svgToWorld, worldToSvg, worldVecToCompassDeg } from '../core/coords.js';
 import { evaluateStraightWire } from '../physics/straightWire.js';
 import { evaluateSolenoidScene } from '../physics/solenoid.js';
 import { COMPASS_DYNAMICS, stepCompassNeedle } from '../physics/compassDynamics.js';
@@ -242,21 +242,22 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
   });
 
   const renderCompEntry = (e) => {
-    // Draw a subtle deflection sector wedge from North (0°) to current angle so 1/2/3 battery jumps are immediately visible!
+    // Draw a subtle deflection sector wedge from North (0°) to current LIVE needle angle so 1/2/3 battery jumps animate vividly!
+    const liveDeg = worldVecToCompassDeg(Math.cos(e.comp.angleRad), Math.sin(e.comp.angleRad));
     let sectorSvg = '';
-    if (selectedRes.circuitActive && e.res.headingDeg !== null && Math.abs(e.res.headingDeg) > 3 && Math.abs(e.res.headingDeg) < 175) {
+    if (Math.abs(liveDeg) > 3 && Math.abs(liveDeg) < 175 && cfg.earthFieldEnabled) {
       const rSec = e.radius - 4;
       const startX = e.sx;
       const startY = e.sy - rSec;
       const endRad = -e.comp.angleRad; // SVG angle where -PI/2 is North
       const endX = e.sx + rSec * Math.cos(endRad);
       const endY = e.sy + rSec * Math.sin(endRad);
-      const sweep = e.res.headingDeg > 0 ? 1 : 0;
+      const sweep = liveDeg > 0 ? 1 : 0;
       sectorSvg = `<path d="M ${e.sx.toFixed(1)} ${e.sy.toFixed(1)} L ${startX.toFixed(1)} ${startY.toFixed(1)} A ${rSec} ${rSec} 0 0 ${sweep} ${endX.toFixed(1)} ${endY.toFixed(1)} Z" fill="#f97316" opacity="0.22" pointer-events="none" />`;
     }
     const degLabel =
-      e.res.headingDeg !== null && Math.abs(e.res.headingDeg) >= 2 && selectedRes.circuitActive
-        ? `${Math.abs(e.res.headingDeg).toFixed(0)}°`
+      cfg.earthFieldEnabled && Math.abs(liveDeg) >= 2
+        ? `${Math.abs(liveDeg).toFixed(0)}°`
         : '';
     const fullLabel = compassList.length > 1 ? `${e.tag}${degLabel ? ' ' + degLabel : ''}` : degLabel;
     return `
@@ -1064,14 +1065,32 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
   });
 
   const compassesSvg = compEntries
-    .map((e) =>
-      renderCompass(e.sp.x, e.sp.y, 24, e.degSvg, {
-        zeroField: e.f.status === STATUS.ZERO,
-        turningDir: e.comp.turningDir || 0,
-        label: `磁針 ${e.idx + 1}`,
-        showRose: false,
-      })
-    )
+    .map((e) => {
+      const liveDeg = worldVecToCompassDeg(Math.cos(e.comp.angleRad), Math.sin(e.comp.angleRad));
+      let sectorSvg = '';
+      if (cfg.solEarthEnabled && Math.abs(liveDeg) > 3 && Math.abs(liveDeg) < 175) {
+        const rSec = 20;
+        const startX = e.sp.x;
+        const startY = e.sp.y - rSec;
+        const endRad = -e.comp.angleRad;
+        const endX = e.sp.x + rSec * Math.cos(endRad);
+        const endY = e.sp.y + rSec * Math.sin(endRad);
+        const sweep = liveDeg > 0 ? 1 : 0;
+        sectorSvg = `<path d="M ${e.sp.x.toFixed(1)} ${e.sp.y.toFixed(1)} L ${startX.toFixed(1)} ${startY.toFixed(1)} A ${rSec} ${rSec} 0 0 ${sweep} ${endX.toFixed(1)} ${endY.toFixed(1)} Z" fill="#f97316" opacity="0.22" pointer-events="none" />`;
+      }
+      const degTxt = cfg.solEarthEnabled && Math.abs(liveDeg) >= 2 ? ` ${Math.abs(liveDeg).toFixed(0)}°` : '';
+      return `
+        <g>
+          ${renderCompass(e.sp.x, e.sp.y, 24, e.degSvg, {
+            zeroField: e.f.status === STATUS.ZERO,
+            turningDir: e.comp.turningDir || 0,
+            label: `磁針 ${e.idx + 1}${degTxt}`,
+            showRose: false,
+          })}
+          ${sectorSvg}
+        </g>
+      `;
+    })
     .join('');
 
   const handsList = cfg.solHands || [];
@@ -1132,8 +1151,14 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
       <text x="12" y="42" font-size="11.5" fill="#334155">電流 I：${sol.currentMag.toFixed(1)} A｜n：${sol.turnDensity.toFixed(1)}</text>
       <text x="12" y="62" font-size="11.5" fill="#334155">鐵芯插入：${Math.round(res.coreInsertion * 100)}%</text>
       <text x="12" y="83" font-size="12" font-weight="700" fill="#7c3aed">管內場強 B：${sol.internalFieldMag.toFixed(2)}</text>
-      <text x="12" y="102" font-size="11" fill="#475569">磁針數：${compList.length} / 6 顆</text>
-      <text x="12" y="118" font-size="10.5" fill="#64748b">點線圈可切換「雙線圈對照」</text>
+      <text x="12" y="102" font-size="11" fill="#475569">磁針數：${compList.length}/6｜${cfg.solEarthEnabled ? '地磁:開(斷電回北)' : '地磁:關'}</text>
+      <text x="12" y="118" font-size="10.5" fill="#64748b">點線圈切雙線圈或地磁開關</text>
+    </g>
+
+    <!-- North indicator for solenoid compasses -->
+    <g transform="translate(642, 46)">
+      <line x1="0" y1="16" x2="0" y2="-14" stroke="#64748b" stroke-width="2" marker-end="url(#arrow-b)" />
+      <text x="0" y="-20" text-anchor="middle" font-size="11.5" font-weight="800" fill="#334155">北 N</text>
     </g>
 
     ${handsSvg}
@@ -1242,8 +1267,13 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
                 ],
               },
               {
-                label: '實驗模式',
+                label: '實驗模式與地磁',
                 options: [
+                  {
+                    text: c.solEarthEnabled ? '地磁：開（斷電回北）' : '地磁：關（僅看電磁鐵）',
+                    active: c.solEarthEnabled,
+                    onClick: () => store.update((s) => { s.labs['2-2'].config.solEarthEnabled = !s.labs['2-2'].config.solEarthEnabled; }),
+                  },
                   {
                     text: '切換至雙線圈對照',
                     closeAfter: true,
@@ -1376,7 +1406,7 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, popover, store })
     leftWinding: cfg.leftWinding,
     rightWinding: cfg.rightWinding,
     batteryCells: cfg.solCells,
-    earthFieldEnabled: false,
+    earthFieldEnabled: cfg.solEarthEnabled,
   });
 
   const [leftSol, rightSol] = res.solenoids;
@@ -1601,7 +1631,7 @@ export const view22CurrentMag = {
         leftWinding: cfg.leftWinding,
         rightWinding: cfg.rightWinding,
         batteryCells: cfg.solCells,
-        earthFieldEnabled: false,
+        earthFieldEnabled: cfg.solEarthEnabled,
       });
       for (const p of res.probes) {
         const ns = cfg.dualNeedleStates[p.id];

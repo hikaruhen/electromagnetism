@@ -291,9 +291,18 @@ function loop(ts) {
     needsRender = true;
   }
 
-  // Smooth physical torque settling for compass needles (always pauses when popover freezes simulation)
-  if (!state.transient.frozenByPopover && activeView.tickCompasses) {
+  // Smooth physical torque settling for compass needles:
+  // ALWAYS runs live (even while parameter popovers are open!) so changing battery cells / r / turns
+  // immediately animates compass needle deflection in front of students.
+  if (activeView.tickCompasses) {
     if (activeView.tickCompasses(state, rawDt * speedScale)) {
+      needsRender = true;
+    }
+  }
+
+  // Smooth visual physics effects (e.g., paperclips leaping & falling during magnetization)
+  if (!state.transient.frozenByPopover && activeView.tickVisualFx) {
+    if (activeView.tickVisualFx(state, rawDt * speedScale)) {
       needsRender = true;
     }
   }

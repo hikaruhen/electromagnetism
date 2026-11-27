@@ -260,6 +260,100 @@ export const view21Magnet = {
     const inter = stepMagnetInteractions(lab.config.magnets, lab.progress.magnetVelocities, dt);
     lab.progress.lastInteractionMode = inter.mode;
   },
+  tickVisualFx(state, dt) {
+    const lab = state.labs['2-1'];
+    if (lab.subMode !== 'magnetize') return false;
+    const prog = lab.progress;
+    if (!prog.clipAnims) return false;
+
+    const evalRes = stepMagnetization(lab.config, prog, 0);
+    const heldCount = evalRes.derived.clipsHeld;
+    prog.clipSwayTime = (prog.clipSwayTime || 0) + dt;
+
+    const cx = 440;
+    const objBottomY = 248 + 62; // 310
+    const trayY = 406;
+    const restXs = [376, 440, 504];
+    const restAngles = [-16, 6, 20];
+    let anyMoving = false;
+
+    for (let i = 0; i < 3; i++) {
+      const clip = prog.clipAnims[i];
+      const shouldHold = i < heldCount;
+
+      if (shouldHold) {
+        // Sequential chain pickup: lower clips leap shortly after the upper clip starts rising
+        const prevClip = i > 0 ? prog.clipAnims[i - 1] : null;
+        const readyToLeap = i === 0 || (prevClip && prevClip.y < trayY - 14);
+        if (!readyToLeap) {
+          anyMoving = true;
+          continue;
+        }
+        const swayAmp = 2.6 + i * 1.8;
+        const swayDeg = Math.sin(prog.clipSwayTime * 4.4 - i * 0.75) * swayAmp;
+        const targetX = cx + Math.sin((swayDeg * Math.PI) / 180) * (10 + i * 14);
+        const targetY = objBottomY + 14 + i * 26;
+
+        const dx = targetX - clip.x;
+        const dy = targetY - clip.y;
+        const dist = Math.hypot(dx, dy);
+
+        // Crisp magnetic snap spring with damping so clip leaps vividly upward off the tray!
+        const k = 155;
+        const damp = 14;
+        clip.vx += (k * dx - damp * clip.vx) * dt;
+        clip.vy += (k * dy - damp * clip.vy) * dt;
+        clip.x += clip.vx * dt;
+        clip.y += clip.vy * dt;
+
+        const dAng = swayDeg - clip.angleDeg;
+        clip.vAng += (110 * dAng - 12 * clip.vAng) * dt;
+        clip.angleDeg += clip.vAng * dt;
+        clip.attached = dist < 10;
+        anyMoving = true; // keep gentle lifelike hanging sway alive while held
+      } else {
+        clip.attached = false;
+        const atTray = clip.y >= trayY - 0.5 && Math.abs(clip.vy) < 12;
+        if (!atTray) {
+          // Gravity fall + gentle horizontal scatter + realistic tumble!
+          if (Math.abs(clip.vx) < 1 && Math.abs(clip.y - trayY) > 10) {
+            clip.vx = (restXs[i] - clip.x) * 1.45;
+            clip.vAng = (i - 1) * 180 + (i === 1 ? 120 : 0);
+          }
+          clip.vy += 980 * dt;
+          clip.x = clamp(clip.x + clip.vx * dt, 278, 602);
+          clip.y += clip.vy * dt;
+          clip.angleDeg += clip.vAng * dt;
+
+          if (clip.y >= trayY) {
+            clip.y = trayY;
+            if (Math.abs(clip.vy) > 45) {
+              clip.vy = -clip.vy * 0.34;
+              clip.vx *= 0.65;
+              clip.vAng *= 0.45;
+            } else {
+              clip.vy = 0;
+              clip.vx = 0;
+              clip.vAng = 0;
+            }
+          }
+          anyMoving = true;
+        } else {
+          // Gently settle onto resting angle on tray
+          const targetAng = restAngles[i];
+          const diff = targetAng - clip.angleDeg;
+          if (Math.abs(diff) > 0.6) {
+            clip.angleDeg += diff * Math.min(1, 10 * dt);
+            anyMoving = true;
+          } else {
+            clip.angleDeg = targetAng;
+          }
+        }
+      }
+    }
+
+    return anyMoving;
+  },
   tickCompasses(state, dt) {
     const lab = state.labs['2-1'];
     if (lab.subMode !== 'field') return false;
@@ -787,25 +881,27 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
   const matColor = cfg.material === 'iron' ? '#64748b' : cfg.material === 'steel' ? '#334155' : '#eab308';
 
   let clipsSvg = '';
+  const clipAnims = lab.progress.clipAnims || [
+    { x: 376, y: 406, angleDeg: -16, attached: false },
+    { x: 440, y: 406, angleDeg: 6, attached: false },
+    { x: 504, y: 406, angleDeg: 20, attached: false },
+  ];
   for (let i = 0; i < 3; i++) {
+    const cAnim = clipAnims[i];
     const isHeld = i < d.clipsHeld;
-    if (isHeld) {
-      const cy = objTopSvgY + objH + 14 + i * 26;
-      clipsSvg += `
-        <g transform="translate(${cx}, ${cy})">
-          <rect x="-8" y="-12" width="16" height="24" rx="8" fill="none" stroke="#475569" stroke-width="3.2" />
-          <rect x="-4" y="-7" width="8" height="14" rx="4" fill="none" stroke="#94a3b8" stroke-width="2" />
-        </g>
-      `;
-    } else {
-      const rx = cx - 64 + i * 64;
-      const ry = 406;
-      clipsSvg += `
-        <g transform="translate(${rx}, ${ry}) rotate(${-15 + i * 18})">
-          <rect x="-12" y="-6" width="24" height="12" rx="6" fill="none" stroke="#94a3b8" stroke-width="2.8" />
-        </g>
-      `;
+    const isLeaping = isHeld && !cAnim.attached && cAnim.y > objTopSvgY + objH + 22 + i * 26;
+    if (isLeaping) {
+      const anchorY = objTopSvgY + objH + i * 24;
+      clipsSvg += `<path d="M ${cx} ${anchorY} Q ${((cx + cAnim.x) / 2 + (i - 1) * 14).toFixed(1)} ${((anchorY + cAnim.y) / 2).toFixed(1)} ${cAnim.x.toFixed(1)} ${(cAnim.y - 10).toFixed(1)}" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="3 3" opacity="0.78" />`;
     }
+    const strokeMain = isHeld ? '#334155' : '#64748b';
+    const strokeInner = isHeld ? '#94a3b8' : '#cbd5e1';
+    clipsSvg += `
+      <g class="mag-paperclip" data-clip-y="${cAnim.y.toFixed(1)}" transform="translate(${cAnim.x.toFixed(1)}, ${cAnim.y.toFixed(1)}) rotate(${cAnim.angleDeg.toFixed(1)})">
+        <rect x="-8" y="-12" width="16" height="24" rx="8" fill="none" stroke="${strokeMain}" stroke-width="3.2" />
+        <rect x="-4" y="-7" width="8" height="14" rx="4" fill="none" stroke="${strokeInner}" stroke-width="2" />
+      </g>
+    `;
   }
 
   const poleBadges =

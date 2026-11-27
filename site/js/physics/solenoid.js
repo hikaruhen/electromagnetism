@@ -143,7 +143,7 @@ export function evaluateSolenoidFieldAt(x, y, evaluatedSolenoids, earthField = {
 export function evaluateSolenoidScene(config) {
   const mode = config.solenoidMode || 'single'; // 'single' | 'dual'
   const earthEnabled = config.earthFieldEnabled ?? false;
-  const earthField = earthEnabled ? { x: 0, y: CC.EARTH_FIELD * 0.35 } : { x: 0, y: 0 };
+  const earthField = earthEnabled ? { x: 0, y: CC.EARTH_FIELD * 0.55 } : { x: 0, y: 0 };
 
   if (mode === 'dual') {
     const leftSol = evaluateSingleSolenoid({

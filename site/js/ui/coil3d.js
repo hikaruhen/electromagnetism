@@ -11,17 +11,17 @@
  *   sy = cy - y * 0.92 + z * 0.27
  */
 
-export function project3D(x, y, z, cx, cy) {
+export function project3D(x, y, z, cx, cy, zScaleY = 0.27) {
   return {
     x: cx + x * 0.96 - z * 0.34,
-    y: cy - y * 0.92 + z * 0.27,
+    y: cy - y * 0.92 + z * zScaleY,
   };
 }
 
 /**
  * Draw a solid shaded 3D rectangular magnet pole block (left or right stator magnet).
  */
-export function render3DStatorMagnet(side, pole, cx, cy, { xOffset = 148, halfW = 36, halfH = 68, halfZ = 56 } = {}) {
+export function render3DStatorMagnet(side, pole, cx, cy, { xOffset = 148, halfW = 36, halfH = 68, halfZ = 56, zScaleY = 0.27 } = {}) {
   const isN = pole === 'N';
   const colFront = isN ? '#dc2626' : '#2563eb';
   const colTop = isN ? '#ef4444' : '#3b82f6';
@@ -30,7 +30,7 @@ export function render3DStatorMagnet(side, pole, cx, cy, { xOffset = 148, halfW 
   const x0 = side === 'left' ? -xOffset - halfW : xOffset - halfW;
   const x1 = side === 'left' ? -xOffset + halfW : xOffset + halfW;
 
-  const p = (x, y, z) => project3D(x, y, z, cx, cy);
+  const p = (x, y, z) => project3D(x, y, z, cx, cy, zScaleY);
   const fTL = p(x0, halfH, halfZ);
   const fTR = p(x1, halfH, halfZ);
   const fBR = p(x1, -halfH, halfZ);
@@ -58,12 +58,12 @@ export function render3DStatorMagnet(side, pole, cx, cy, { xOffset = 148, halfW 
 /**
  * Draw 3D magnetic field lines running between the left and right stator magnets.
  */
-export function render3DFieldLines(cx, cy, dirX, { xSpan = 104, ys = [-42, 0, 42], zs = [-26, 26] } = {}) {
+export function render3DFieldLines(cx, cy, dirX, { xSpan = 104, ys = [-42, 0, 42], zs = [-26, 26], zScaleY = 0.27 } = {}) {
   let out = '';
   for (const z of zs) {
     for (const y of ys) {
-      const a = project3D(dirX > 0 ? -xSpan : xSpan, y, z, cx, cy);
-      const b = project3D(dirX > 0 ? xSpan : -xSpan, y, z, cx, cy);
+      const a = project3D(dirX > 0 ? -xSpan : xSpan, y, z, cx, cy, zScaleY);
+      const b = project3D(dirX > 0 ? xSpan : -xSpan, y, z, cx, cy, zScaleY);
       out += `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow-b)" opacity="${z < 0 ? '0.38' : '0.58'}" />`;
     }
   }
@@ -88,10 +88,11 @@ export function render3DWoundCoil({
   showForces = false,
   showCrank = false,
   highlightDragArm = false,
+  zScaleY = 0.27,
 }) {
   const c = Math.cos(angleRad);
   const s = Math.sin(angleRad);
-  const p = (x, y, z) => project3D(x, y, z, cx, cy);
+  const p = (x, y, z) => project3D(x, y, z, cx, cy, zScaleY);
 
   // Back axle stub & optional hand crank at z = -halfDepth - 24
   const shaftBack = p(0, 0, -halfDepth - 28);
@@ -242,8 +243,8 @@ export function render3DWoundCoil({
  * Render 3D Split-Ring Commutator (半圓形集電環) + Stationary Brushes at front of shaft (z = zRing).
  * Returns brush connection endpoints { leftBrush, rightBrush, ringCenter } for wiring external circuits.
  */
-export function render3DSplitRingAssembly({ cx, cy, angleRad, zRing = 76, ringR = 21, gapDeg = 10 }) {
-  const center = project3D(0, 0, zRing, cx, cy);
+export function render3DSplitRingAssembly({ cx, cy, angleRad, zRing = 76, ringR = 21, gapDeg = 10, zScaleY = 0.27 }) {
+  const center = project3D(0, 0, zRing, cx, cy, zScaleY);
   const rotSvgDeg = -(angleRad * 180) / Math.PI;
 
   const arcPath = (startDeg, endDeg) => {
@@ -257,7 +258,7 @@ export function render3DSplitRingAssembly({ cx, cy, angleRad, zRing = 76, ringR 
   };
 
   // Two slightly offset cylinders give unmistakable 3D cylindrical depth!
-  const backC = project3D(0, 0, zRing - 10, cx, cy);
+  const backC = project3D(0, 0, zRing - 10, cx, cy, zScaleY);
   const leftBrush = { x: center.x - ringR - 14, y: center.y };
   const rightBrush = { x: center.x + ringR + 14, y: center.y };
 
@@ -289,9 +290,9 @@ export function render3DSplitRingAssembly({ cx, cy, angleRad, zRing = 76, ringR 
  * Render 3D Dual Full Slip-Rings (雙圓形集電環) + Stationary Brushes for AC Generator.
  * Ring 1 (orange, z = zRing) connects to Arm A; Ring 2 (teal, z = zRing + 28) connects to Arm B!
  */
-export function render3DSlipRingsAssembly({ cx, cy, angleRad, zRing = 72, ringR = 19 }) {
-  const c1 = project3D(0, 0, zRing, cx, cy);
-  const c2 = project3D(0, 0, zRing + 28, cx, cy);
+export function render3DSlipRingsAssembly({ cx, cy, angleRad, zRing = 72, ringR = 19, zScaleY = 0.27 }) {
+  const c1 = project3D(0, 0, zRing, cx, cy, zScaleY);
+  const c2 = project3D(0, 0, zRing + 28, cx, cy, zScaleY);
 
   // Brush 1 touches Ring 1 on right; Brush 2 touches Ring 2 on left
   const rightBrush = { x: c1.x + ringR + 14, y: c1.y };
@@ -324,4 +325,48 @@ export function render3DSlipRingsAssembly({ cx, cy, angleRad, zRing = 72, ringR 
   `;
 
   return { svg, ringCenter: c2, leftBrush, rightBrush };
+}
+
+/**
+ * Render an external, long-arm Hand Crank mounted cleanly OUTSIDE in front of the rings along the shaft (+z),
+ * so the user's grip & crank arm never obstruct the rotating coil, magnets, or slip rings!
+ */
+export function render3DExternalHandCrank({
+  cx,
+  cy,
+  angleRad,
+  zStart = 98,
+  zHub = 258,
+  armLen = 58,
+  gripZLen = 40,
+  zScaleY = 0.36,
+}) {
+  const p = (x, y, z) => project3D(x, y, z, cx, cy, zScaleY);
+  const shaftStart = p(0, 0, zStart);
+  const hub = p(0, 0, zHub);
+  const tip = p(armLen * Math.cos(angleRad), armLen * Math.sin(angleRad), zHub);
+  const gripEnd = p(armLen * Math.cos(angleRad), armLen * Math.sin(angleRad), zHub + gripZLen);
+
+  const svg = `
+    <g>
+      <!-- Subtle dashed orbit ring showing full 360° crank sweep clearly outside the machine -->
+      <circle cx="${hub.x.toFixed(1)}" cy="${hub.y.toFixed(1)}" r="${(armLen * 0.94).toFixed(1)}" fill="none" stroke="#fb923c" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.55" />
+      <!-- Long external drive shaft extending cleanly out the front -->
+      <line x1="${shaftStart.x.toFixed(1)}" y1="${shaftStart.y.toFixed(1)}" x2="${hub.x.toFixed(1)}" y2="${hub.y.toFixed(1)}" stroke="#475569" stroke-width="6.5" stroke-linecap="round" />
+      <line x1="${shaftStart.x.toFixed(1)}" y1="${(shaftStart.y - 1.5).toFixed(1)}" x2="${hub.x.toFixed(1)}" y2="${(hub.y - 1.5).toFixed(1)}" stroke="#cbd5e1" stroke-width="1.6" opacity="0.7" />
+      <circle cx="${hub.x.toFixed(1)}" cy="${hub.y.toFixed(1)}" r="7.5" fill="#334155" stroke="#0f172a" stroke-width="1.5" />
+
+      <!-- Long radial crank arm + bold protruding orange hand grip -->
+      <g filter="url(#soft-shadow)">
+        <line x1="${hub.x.toFixed(1)}" y1="${hub.y.toFixed(1)}" x2="${tip.x.toFixed(1)}" y2="${tip.y.toFixed(1)}" stroke="#1e293b" stroke-width="7.5" stroke-linecap="round" />
+        <line x1="${hub.x.toFixed(1)}" y1="${hub.y.toFixed(1)}" x2="${tip.x.toFixed(1)}" y2="${tip.y.toFixed(1)}" stroke="#64748b" stroke-width="3.2" stroke-linecap="round" />
+        <line x1="${tip.x.toFixed(1)}" y1="${tip.y.toFixed(1)}" x2="${gripEnd.x.toFixed(1)}" y2="${gripEnd.y.toFixed(1)}" stroke="#9a3412" stroke-width="13" stroke-linecap="round" />
+        <line x1="${tip.x.toFixed(1)}" y1="${tip.y.toFixed(1)}" x2="${gripEnd.x.toFixed(1)}" y2="${gripEnd.y.toFixed(1)}" stroke="#f97316" stroke-width="9.5" stroke-linecap="round" />
+        <circle cx="${gripEnd.x.toFixed(1)}" cy="${gripEnd.y.toFixed(1)}" r="7.5" fill="#fdba74" stroke="#9a3412" stroke-width="1.8" />
+      </g>
+      <text x="${hub.x.toFixed(1)}" y="${(hub.y + armLen + 18).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="800" fill="#9a3412">外伸手搖曲柄（拖曳旋轉）</text>
+    </g>
+  `;
+
+  return { svg, hub, gripEnd };
 }
