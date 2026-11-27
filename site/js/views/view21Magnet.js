@@ -144,8 +144,8 @@ function drawIronFilings(canvas, svgEl, magnets) {
 export const view21Magnet = {
   id: '2-1',
   subModes: [
-    { id: 'field', label: '磁場與磁力線（活動 2-2）' },
-    { id: 'magnetize', label: '磁化與磁性保持（活動 2-1）' },
+    { id: 'field', label: '磁場與磁力線' },
+    { id: 'magnetize', label: '磁化與磁性保持' },
   ],
   legend(state) {
     if (state.labs['2-1'].subMode === 'magnetize') {
@@ -257,7 +257,7 @@ export const view21Magnet = {
       <g>${magnetsSvg}</g>
       <g>${compassesSvg}</g>
       ${renderAddCompassPill(addPillX, addPillY, cfg.compasses.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
-      <text x="16" y="446" font-size="12" fill="#64748b">提示：拖曳磁鐵或磁針觀察轉動；點右上「＋ 加磁針」可增至 6 顆；點擊磁鐵翻轉／換組合，點磁針可移除</text>
+      <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳磁鐵或磁針觀察轉動；點擊磁鐵翻轉或換組合</text>
     `;
 
     // Build hit targets
@@ -341,7 +341,7 @@ export const view21Magnet = {
                   ],
                 },
                 {
-                  label: '切換磁鐵組合（活動 2-2）',
+                  label: '切換磁鐵組合',
                   options: [
                     {
                       text: '單磁棒',
@@ -476,12 +476,12 @@ export const view21Magnet = {
     };
   },
   infoHtml: `
-    <h3>2-1 磁鐵與磁場（教材 p.40–44）</h3>
+    <h3>磁鐵與磁場</h3>
     <ul>
       <li><strong>磁力線性質</strong>：外部由 N 極出發繞回 S 極，任兩條磁力線永不相交；愈密處磁場愈強。</li>
       <li><strong>磁針方向</strong>：磁針 N 極（紅色尖端）指向該處磁力線切線方向。</li>
-      <li><strong>同名極零場點</strong>：將磁針拖至兩同名極正中央，兩磁場等大反向相消（<code>|B| ≈ 0</code>），呈現不定方向 <code>?</code>。</li>
-      <li><strong>磁化活動（活動 2-1）</strong>：鐵製迴紋針為暫時磁鐵，磁鐵移離後磁性消退、下方迴紋針掉落；鋼釘為永久磁鐵，移離後仍保留磁性；橡皮筋為非磁性物質。</li>
+      <li><strong>零場點</strong>：兩同名極正中央磁場相消（<code>|B| ≈ 0</code>），磁針不受磁力矩而維持原方向。</li>
+      <li><strong>磁化與磁性保持</strong>：鐵製迴紋針為暫時磁鐵，移離磁鐵後消磁掉落；鋼釘為永久磁鐵，移離後仍保留磁性；橡皮筋為非磁性物質。</li>
     </ul>
     <div class="drawer-note">模型界線：磁場採二維偶極／磁極疊加示意模型（忽略地球磁場與鐵磁非線性磁滯飽和），磁場強度為相對比例單位。</div>
   `,
@@ -550,7 +550,7 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
     ${svgDefs()}
     <!-- Support stand & tray -->
     <rect x="250" y="418" width="380" height="12" rx="6" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.2" />
-    <text x="440" y="446" text-anchor="middle" font-size="12" fill="#64748b">拖曳上方磁鐵上下靠近／移離；點擊下方物件切換鐵製迴紋針、鋼釘或橡皮筋（按播放觀察消磁）</text>
+    <text x="440" y="446" text-anchor="middle" font-size="11.5" fill="#64748b">上下拖曳磁鐵靠近或移離；點擊下方物件切換材質</text>
 
     <!-- Draggable Vertical Magnet -->
     <g transform="translate(${cx}, ${magSvgY.toFixed(1)})" filter="url(#soft-shadow)">
@@ -658,7 +658,7 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
           const c = store.getState().labs['2-1'].config;
           return {
             id: 'pop-m21-mat',
-            title: '更換受測材質（活動 2-1）',
+            title: '更換受測材質',
             rebuild: buildSpec,
             groups: [
               {

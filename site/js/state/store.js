@@ -21,7 +21,8 @@ export function createInitialState() {
     viewOpts: {
       showElectronFlow: false,
       showMotorForces: false,
-      showRightHandAid: true, // Default ON so students immediately connect hand rule with vectors
+      showRightHandAid: true,
+      rightHandOpacity: 0.84,
     },
     playIntent: {
       playing: false, // Default PAUSED per requirement #3
@@ -80,6 +81,10 @@ export function createInitialState() {
             { id: 'wc-3', x: -2.4, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
             { id: 'wc-4', x: 0, y: -2.4, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
           ],
+          // Draggable right-hand overlay positions (SVG coords)
+          wireTableHandPos: { x: 774, y: 312 },
+          wireCrossHandPos: { x: 760, y: 268 },
+          solHandPos: { x: 768, y: 268 },
           // 2-2b Solenoid
           solenoidMode: 'single', // 'single' | 'dual'
           solSwitchClosed: false,
@@ -118,8 +123,9 @@ export function createInitialState() {
           // 2-3A Rail Wire
           railSwitchClosed: false,
           railCells: 2,
-          railCurrentPolarity: -1, // -1: back->front (-y), matches Fig 2-21
+          railCurrentPolarity: -1,
           railFieldMode: 'up', // 'up' | 'down' | 'parallel'
+          railHandPos: { x: 776, y: 286 },
           // 2-3B DC Motor
           motorSwitchClosed: false,
           motorCells: 2,

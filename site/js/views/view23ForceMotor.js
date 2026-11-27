@@ -6,7 +6,10 @@ import {
   stepRailWire,
 } from '../physics/lorentzAndMotor.js';
 import { FORCE_MOTOR_CONSTANTS as FMC, STATUS } from '../physics/constants.js';
-import { renderRightHandOpenPalmCard } from '../ui/rightHandAid.js';
+import {
+  createRightHandHitTarget,
+  renderFloatingRightHandOpenPalm,
+} from '../ui/rightHandAid.js';
 import {
   renderBattery,
   renderCurrentFlowPath,
@@ -143,19 +146,20 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
       <text x="12" y="141" font-size="11" fill="#64748b">位置 x = ${prog.rodX.toFixed(2)}</text>
     </g>
 
-    <!-- Right-Hand Open-Palm Visual Aid Card -->
+    <!-- Draggable Floating Right-Hand Open-Palm Overlay -->
     ${
       showHand
-        ? renderRightHandOpenPalmCard(690, 182, {
+        ? renderFloatingRightHandOpenPalm(cfg.railHandPos.x, cfg.railHandPos.y, {
             currentPolarity: cfg.railCurrentPolarity,
             fieldMode: cfg.railFieldMode,
             forceDirX: evalRes.forceDirX,
             active: evalRes.currentMag > 0,
+            opacity: state.viewOpts.rightHandOpacity,
           })
         : ''
     }
 
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：點開關通電後按「▶ 播放」觀察短銅線滑動；點電池反接電流、點磁鐵翻轉 N／S 或測平行不受力；可拖曳短銅線復位</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳右手至短銅線上對照；點開關後按播放觀察滑動，點電池／磁鐵反轉方向</text>
   `;
 
   hitLayer.setTargets([
@@ -176,19 +180,19 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
           const c = store.getState().labs['2-3'].config;
           return {
             id: 'pop-r23-batt',
-            title: '電源設定（活動 2-3）',
+            title: '電源設定',
             rebuild: buildSpec,
             groups: [
               {
                 label: '短銅線電流方向',
                 options: [
                   {
-                    text: '後 → 前（課本圖 2-21）',
+                    text: '後 → 前',
                     active: c.railCurrentPolarity < 0,
                     onClick: () => store.update((s) => { s.labs['2-3'].config.railCurrentPolarity = -1; }),
                   },
                   {
-                    text: '前 → 後（電流反向）',
+                    text: '前 → 後',
                     active: c.railCurrentPolarity > 0,
                     onClick: () => store.update((s) => { s.labs['2-3'].config.railCurrentPolarity = 1; }),
                   },
@@ -279,6 +283,20 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
         });
       },
     },
+    ...(showHand
+      ? [
+          createRightHandHitTarget({
+            id: 'r23-rail-hand',
+            label: '右手開掌（載流導線受力）',
+            pos: cfg.railHandPos,
+            snapPos: { x: rodSvgX, y: rodCenterY },
+            dockPos: { x: 776, y: 286 },
+            setPos: (s, p) => { s.labs['2-3'].config.railHandPos = p; },
+            store,
+            popover,
+          }),
+        ]
+      : []),
   ]);
 
   return {
@@ -436,7 +454,7 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
       <text x="12" y="176" font-size="11" fill="#64748b">拖曳線圈可測 0°／90° 位置</text>
     </g>
 
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：點開關通電後按「▶ 播放」；可拖動電樞置於 90° 垂直斷口測試靜止不自轉，或點場磁鐵／電源反轉轉向</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">點開關後按播放；拖動電樞可測 90° 斷口，點場磁鐵或電源反轉轉向</text>
   `;
 
   hitLayer.setTargets([
@@ -464,12 +482,12 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
                 label: '電源極性',
                 options: [
                   {
-                    text: '右電刷 ＋（課本 p.57）',
+                    text: '右電刷 ＋',
                     active: c.motorPolarity > 0,
                     onClick: () => store.update((s) => { s.labs['2-3'].config.motorPolarity = 1; }),
                   },
                   {
-                    text: '左電刷 ＋（反接）',
+                    text: '左電刷 ＋',
                     active: c.motorPolarity < 0,
                     onClick: () => store.update((s) => { s.labs['2-3'].config.motorPolarity = -1; }),
                   },
@@ -524,7 +542,7 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
           rebuild: buildSpec,
           groups: [
             {
-              label: '快速定位觀察（對應課本 p.57 a–c）',
+              label: '快速定位觀察',
               options: [
                 {
                   text: '0° 水平（力矩最大）',
@@ -560,8 +578,8 @@ function renderMotorSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
 export const view23ForceMotor = {
   id: '2-3',
   subModes: [
-    { id: 'rail', label: '載流導線受力（活動 2-3）' },
-    { id: 'motor', label: '直流電動機（p.56–57）' },
+    { id: 'rail', label: '載流導線受力' },
+    { id: 'motor', label: '直流電動機' },
   ],
   legend(state) {
     const items = [
@@ -619,11 +637,11 @@ export const view23ForceMotor = {
     return renderRailSubMode({ ...ctx, lab });
   },
   infoHtml: `
-    <h3>2-3 電流與磁場的交互作用（教材 p.52–57）</h3>
+    <h3>電流與磁場的交互作用</h3>
     <ul>
-      <li><strong>右手開掌定則（活動 2-3）</strong>：右手打開伸直，拇指指電流 <code>I</code>，四指指磁場 <code>B</code>，掌心向外即為導線受力 <code>F</code> 方向。電流或磁場單獨反向時受力反向；兩者同時反向則受力不變；電流與磁場平行時不受力（<code>F = 0</code>）。</li>
-      <li><strong>直流電動機（p.56–57）</strong>：由場磁鐵、電樞、半圓形集電環（換向器）與電刷組成，將電能轉為動能。線圈每轉半圈，集電環換接電刷使線圈內電流反轉，靠慣性跨過 <code>90°</code> 垂直斷口後持續同向旋轉。</li>
+      <li><strong>右手開掌定則</strong>：右手打開伸直，拇指指電流 <code>I</code>，四指指磁場 <code>B</code>，掌心向外即為導線受力 <code>F</code> 方向。電流或磁場單獨反向時受力反向；兩者同時反向則受力不變；電流與磁場平行時不受力（<code>F = 0</code>）。右手輔助可直接拖到銅線上疊合對照。</li>
+      <li><strong>直流電動機</strong>：由場磁鐵、電樞、半圓形集電環（換向器）與電刷組成，將電能轉為動能。線圈每轉半圈，集電環換接電刷使線圈內電流反轉，靠慣性跨過 <code>90°</code> 垂直斷口後持續同向旋轉。</li>
     </ul>
-    <div class="drawer-note">依教材 Q4（p.57），電動機預設不強制顯示右手開掌受力箭頭，可於下方「檢視設定」開啟「電動機顯示受力箭頭（進階）」供補充說明。未建構導線通電溫升與反電動勢。</div>
+    <div class="drawer-note">電動機預設不強制顯示受力箭頭，可於下方「檢視設定」開啟「電動機顯示受力 F」供進階對照。未建構導線通電溫升與反電動勢。</div>
   `,
 };

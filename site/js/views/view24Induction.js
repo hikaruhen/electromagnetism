@@ -177,7 +177,7 @@ function renderInductionSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
       <text x="12" y="133" font-size="11" fill="#64748b">點磁棒可切慢／快／同移自動演示</text>
     </g>
 
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：直接左右或上下拖曳「磁棒」進出線圈，或拖曳「線圈」靠近磁棒；點線圈換匝數 N，點磁棒翻轉極性或切自動比較</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳磁棒或線圈觀察感應電流；點擊物件可換極性、匝數或切換自動示範</text>
   `;
 
   hitLayer.setTargets([
@@ -249,19 +249,19 @@ function renderInductionSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
           const c = store.getState().labs['2-4'].config;
           return {
             id: 'pop-i24-mag',
-            title: '磁棒與移動方式（活動 2-4）',
+            title: '磁棒與移動方式',
             rebuild: buildSpec,
             groups: [
               {
                 label: '磁棒極性',
                 options: [
                   {
-                    text: 'N 左・S 右（圖 2-25）',
+                    text: 'N 左・S 右',
                     active: c.indPoleDir < 0,
                     onClick: () => store.update((s) => { s.labs['2-4'].config.indPoleDir = -1; }),
                   },
                   {
-                    text: 'S 左・N 右（反轉磁極）',
+                    text: 'S 左・N 右',
                     active: c.indPoleDir > 0,
                     onClick: () => store.update((s) => { s.labs['2-4'].config.indPoleDir = 1; }),
                   },
@@ -349,7 +349,7 @@ function renderInductionSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
           const c = store.getState().labs['2-4'].config;
           return {
             id: 'pop-i24-coil',
-            title: '感應線圈設定（課本 p.59）',
+            title: '感應線圈設定',
             rebuild: buildSpec,
             groups: [
               {
@@ -568,7 +568,7 @@ function renderGeneratorSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
       <text x="558" y="399" font-size="11" fill="#64748b">轉速 ω = ${cfg.genOmega.toFixed(1)} rad/s｜匝數 N = ${cfg.genTurns}</text>
     </g>
 
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：按「▶ 播放」或直接拖動線圈旋轉；點「集電環」切換直流／交流；點線圈改轉速／匝數；點場磁鐵翻轉 N／S</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">拖動線圈或按播放轉動；點擊集電環切換直流／交流</text>
   `;
 
   hitLayer.setTargets([
@@ -669,8 +669,8 @@ function renderGeneratorSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
 export const view24Induction = {
   id: '2-4',
   subModes: [
-    { id: 'induction', label: '磁棒與線圈感應（活動 2-4）' },
-    { id: 'generator', label: '直流／交流發電機（p.60）' },
+    { id: 'induction', label: '磁棒與線圈感應' },
+    { id: 'generator', label: '直流／交流發電機' },
   ],
   legend(state) {
     const items = [
@@ -772,11 +772,11 @@ export const view24Induction = {
     return renderInductionSubMode({ ...ctx, lab });
   },
   infoHtml: `
-    <h3>2-4 電磁感應與發電機（教材 p.58–61）</h3>
+    <h3>電磁感應與發電機</h3>
     <ul>
-      <li><strong>法拉第電磁感應（活動 2-4）</strong>：只要線圈內部的磁力線數目（磁通量）發生變化，封閉線圈就會產生感應電流。磁棒移動、線圈移動或磁棒從線圈旁水平經過皆可產生電流；若兩者靜止或等速同向移動，相對速率為 0，則無感應電流。</li>
-      <li><strong>影響因素</strong>：磁棒與線圈的相對速率愈快、或<strong>線圈總匝數 <code>N</code></strong> 愈多，感應電流愈大；靠近／遠離或反轉磁極都會使感應電流方向相反（冷次定律）。</li>
-      <li><strong>直流與交流發電機（p.60）</strong>：將動能轉為電能。線圈於 <code>0°</code>（平行磁場）時變化率最大、電流最大；於 <code>90°</code>（垂直磁場）時穿過磁力線數最多、瞬間變化率為 0，電流過零。半圓形集電環輸出單向脈動直流電（DC），雙圓形集電環輸出正負交替交流電（AC）。</li>
+      <li><strong>法拉第電磁感應</strong>：只要封閉線圈內的磁力線數目（磁通量）隨時間變化，就會產生感應電流。磁棒與線圈任一方移動皆可感應；兩者靜止或等速同向移動時相對速率為 0，無感應電流。</li>
+      <li><strong>影響因素</strong>：相對速率愈快或<strong>線圈總匝數 <code>N</code></strong> 愈多，感應電流愈大；靠近／遠離或反轉磁極都會使感應電流反向（冷次定律）。</li>
+      <li><strong>直流與交流發電機</strong>：將動能轉為電能。線圈平行磁場（<code>0°</code>）時磁通量變化率最大、電流最大；垂直磁場（<code>90°</code>）時穿過磁力線最多但變化率為 0、電流過零。半圓形集電環輸出單向脈動直流電（DC），雙圓形集電環輸出正負交替交流電（AC）。</li>
     </ul>
     <div class="drawer-note">模型界線：磁通量採連續有限長磁棒解析互感模型，檢流計讀值以 ±50 mA 示意刻度顯示；未建構線圈自感與渦流阻尼煞車效應。</div>
   `,

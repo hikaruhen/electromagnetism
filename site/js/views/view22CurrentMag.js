@@ -4,10 +4,10 @@ import { evaluateSolenoidScene } from '../physics/solenoid.js';
 import { COMPASS_DYNAMICS, stepCompassNeedle } from '../physics/compassDynamics.js';
 import { STATUS } from '../physics/constants.js';
 import {
+  createRightHandHitTarget,
   renderAddCompassPill,
-  renderRightHandAmpereCrossCard,
-  renderRightHandAmpereSolenoidCard,
-  renderRightHandAmpereWireCard,
+  renderFloatingRightHandCross,
+  renderFloatingRightHandGrip,
 } from '../ui/rightHandAid.js';
 import {
   renderBattery,
@@ -182,18 +182,19 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
       <text x="10" y="103" font-size="11" fill="#64748b">方向：${isEW ? '東西向' : '南北向'}｜點導線切視角</text>
     </g>
 
-    <!-- Ampère Right-Hand Rule Visual Aid -->
+    <!-- Draggable Floating Ampère Right-Hand Overlay -->
     ${
       showHand
-        ? renderRightHandAmpereWireCard(692, 220, {
-            wireOrientation: cfg.wireOrientation,
-            wirePolarity: cfg.wirePolarity,
+        ? renderFloatingRightHandGrip(cfg.wireTableHandPos.x, cfg.wireTableHandPos.y, {
+            rotDeg: cfg.wireOrientation === 'NS' ? (cfg.wirePolarity > 0 ? 0 : 180) : cfg.wirePolarity > 0 ? 90 : -90,
+            mode: 'wire',
             active: selectedRes.circuitActive,
+            opacity: state.viewOpts.rightHandOpacity,
           })
         : ''
     }
 
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：點開關觀察磁針平滑轉動；點左上「＋ 加磁針」可同時擺放最多 6 顆（各自可切上／下方與距離）；點導線切穿板 ⊙／⊗</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳右手至導線上對照；點開關觀察磁針轉動，點導線可切穿板 ⊙／⊗</text>
   `;
 
   const targets = [
@@ -221,7 +222,7 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
           const c = store.getState().labs['2-2'].config;
           return {
             id: 'pop-w22-batt',
-            title: '電源設定（實驗 2-1）',
+            title: '電源設定',
             rebuild: buildSpec,
             groups: [
               {
@@ -316,7 +317,7 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
                 label: '視角切換',
                 options: [
                   {
-                    text: '桌面視角（實驗 2-1）',
+                    text: '桌面視角',
                     active: c.wireView === 'tabletop',
                     closeAfter: true,
                     onClick: () => store.update((s) => { s.labs['2-2'].config.wireView = 'tabletop'; }),
@@ -333,7 +334,7 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
                 label: '導線方向與地磁',
                 options: [
                   {
-                    text: c.wireOrientation === 'NS' ? '改東西向（例題 2-3）' : '改南北向（實驗 2-1）',
+                    text: c.wireOrientation === 'NS' ? '切換東西向' : '切換南北向',
                     onClick: () => store.update((s) => {
                       s.labs['2-2'].config.wireOrientation = s.labs['2-2'].config.wireOrientation === 'NS' ? 'EW' : 'NS';
                     }),
@@ -448,6 +449,21 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     });
   }
 
+  if (showHand) {
+    targets.push(
+      createRightHandHitTarget({
+        id: 'w22-table-hand',
+        label: '安培右手（載流長直導線）',
+        pos: cfg.wireTableHandPos,
+        snapPos: { x: wireCenterX, y: wireCenterY },
+        dockPos: { x: 774, y: 312 },
+        setPos: (s, p) => { s.labs['2-2'].config.wireTableHandPos = p; },
+        store,
+        popover,
+      })
+    );
+  }
+
   hitLayer.setTargets(targets);
 
   return {
@@ -513,7 +529,7 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
     ${renderAddCompassPill(addPillX, addPillY, compassList.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
     <!-- Cardboard square -->
     <rect x="200" y="20" width="440" height="410" rx="18" fill="#fefce8" stroke="#cbd5e1" stroke-width="2" />
-    <text x="218" y="44" font-size="12.5" font-weight="700" fill="#475569">垂直穿板視角（課本圖 2-13）</text>
+    <text x="218" y="44" font-size="12.5" font-weight="700" fill="#475569">垂直穿板視角</text>
     ${ringsSvg}
     ${compassesSvg}
     <!-- Central wire symbol ⊙ / ⊗ -->
@@ -541,15 +557,16 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
 
     ${
       showHand
-        ? renderRightHandAmpereCrossCard(674, 156, {
+        ? renderFloatingRightHandCross(cfg.wireCrossHandPos.x, cfg.wireCrossHandPos.y, {
             wirePolarity: cfg.wirePolarity,
             active: baseRes.circuitActive,
+            opacity: state.viewOpts.rightHandOpacity,
           })
         : ''
     }
 
     ${renderSwitch(94, 225, cfg.wireSwitchClosed, cfg.wireSwitchClosed ? '開關：通路' : '開關：斷路')}
-    <text x="16" y="448" font-size="12" fill="#64748b">提示：點開關觀察周圍磁針同時平滑轉向切線；點中央導線切 ⊙／⊗ 或回桌面視角；所有磁針（最多 6 顆）皆可拖曳與移除</text>
+    <text x="16" y="448" font-size="11.5" fill="#64748b">拖曳右手至穿板導線中心對照同心圓方向；點中央導線切 ⊙／⊗ 或回桌面視角</text>
   `;
 
   const targets = [
@@ -607,7 +624,7 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
                 label: '切換視角',
                 options: [
                   {
-                    text: '回到桌面視角（實驗 2-1）',
+                    text: '回到桌面視角',
                     closeAfter: true,
                     onClick: () => store.update((s) => { s.labs['2-2'].config.wireView = 'tabletop'; }),
                   },
@@ -678,6 +695,21 @@ function renderCrossSectionWire({ state, cfg, svgEl, hitLayer, popover, store })
         });
       },
     });
+  }
+
+  if (showHand) {
+    targets.push(
+      createRightHandHitTarget({
+        id: 'w22-cross-hand',
+        label: '安培右手（穿板視角）',
+        pos: cfg.wireCrossHandPos,
+        snapPos: { x: cx, y: cy },
+        dockPos: { x: 760, y: 268 },
+        setPos: (s, p) => { s.labs['2-2'].config.wireCrossHandPos = p; },
+        store,
+        popover,
+      })
+    );
   }
 
   hitLayer.setTargets(targets);
@@ -872,20 +904,22 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
       <text x="12" y="62" font-size="11.5" fill="#334155">鐵芯插入：${Math.round(res.coreInsertion * 100)}%</text>
       <text x="12" y="83" font-size="12" font-weight="700" fill="#7c3aed">管內場強 B：${sol.internalFieldMag.toFixed(2)}</text>
       <text x="12" y="102" font-size="11" fill="#475569">磁針數：${compList.length} / 6 顆</text>
-      <text x="12" y="118" font-size="10.5" fill="#64748b">點線圈可切「雙線圈例題 2-4」</text>
+      <text x="12" y="118" font-size="10.5" fill="#64748b">點線圈可切換「雙線圈對照」</text>
     </g>
 
-    <!-- Ampère Right-Hand Rule Solenoid Visual Aid -->
+    <!-- Draggable Floating Ampère Right-Hand Solenoid Overlay -->
     ${
       showHand
-        ? renderRightHandAmpereSolenoidCard(676, 152, {
-            axisSign: sol.active ? sol.axisSign : (cfg.solWinding === 'front-down' ? 1 : -1) * (cfg.solPolarity >= 0 ? 1 : -1),
+        ? renderFloatingRightHandGrip(cfg.solHandPos.x, cfg.solHandPos.y, {
+            rotDeg: (sol.active ? sol.axisSign : (cfg.solWinding === 'front-down' ? 1 : -1) * (cfg.solPolarity >= 0 ? 1 : -1)) >= 0 ? 90 : -90,
+            mode: 'solenoid',
             active: sol.active,
+            opacity: state.viewOpts.rightHandOpacity,
           })
         : ''
     }
 
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：點開關觀察四周磁針平滑轉動（點「＋ 加磁針」可增至 6 顆）；拖曳軟鐵芯插入增磁；點線圈改匝數密度 n 或繞向</text>
+    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳右手至螺線管上方對照；拖曳軟鐵芯插入增磁，點線圈改匝數或繞向</text>
   `;
 
   const targets = [
@@ -970,12 +1004,12 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
                 label: '線圈纏繞方向',
                 options: [
                   {
-                    text: '前方往下繞（圖 2-19）',
+                    text: '前方往下繞',
                     active: c.solWinding === 'front-down',
                     onClick: () => store.update((s) => { s.labs['2-2'].config.solWinding = 'front-down'; }),
                   },
                   {
-                    text: '前方往上繞（反向繞）',
+                    text: '前方往上繞',
                     active: c.solWinding === 'front-up',
                     onClick: () => store.update((s) => { s.labs['2-2'].config.solWinding = 'front-up'; }),
                   },
@@ -985,7 +1019,7 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
                 label: '實驗模式',
                 options: [
                   {
-                    text: '切換至雙線圈對照（例題 2-4）',
+                    text: '切換至雙線圈對照',
                     closeAfter: true,
                     onClick: () => store.update((s) => { s.labs['2-2'].config.solenoidMode = 'dual'; }),
                   },
@@ -1072,6 +1106,21 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
     });
   }
 
+  if (showHand) {
+    targets.push(
+      createRightHandHitTarget({
+        id: 's22-sol-hand',
+        label: '安培右手（螺線形線圈）',
+        pos: cfg.solHandPos,
+        snapPos: { x: cx, y: cy },
+        dockPos: { x: 768, y: 268 },
+        setPos: (s, p) => { s.labs['2-2'].config.solHandPos = p; },
+        store,
+        popover,
+      })
+    );
+  }
+
   hitLayer.setTargets(targets);
 
   return {
@@ -1081,8 +1130,9 @@ function renderSolenoidView({ state, lab, svgEl, hitLayer, popover, store }) {
   };
 }
 
-function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, store }) {
+function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, popover, store }) {
   const showE = state.viewOpts.showElectronFlow;
+  const showHand = state.viewOpts.showRightHandAid;
   const res = evaluateSolenoidScene({
     solenoidMode: 'dual',
     leftSwitchClosed: cfg.leftSwitchClosed,
@@ -1124,9 +1174,15 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, store }) {
          <text x="${sx + lenPx / 2}" y="${cy - 44}" text-anchor="middle" font-size="15" font-weight="800" fill="${s.rightPole === 'N' ? '#dc2626' : '#2563eb'}">${s.rightPole}</text>`
       : '';
 
+  // In dual-coil mode, draggable right hand dynamically reflects whichever coil it is closer to!
+  const nearLeft = Math.abs(cfg.solHandPos.x - lx) <= Math.abs(cfg.solHandPos.x - rx);
+  const focusSol = nearLeft ? leftSol : rightSol;
+  const focusWinding = nearLeft ? cfg.leftWinding : cfg.rightWinding;
+  const focusPol = nearLeft ? cfg.leftPolarity : cfg.rightPolarity;
+
   svgEl.innerHTML = `
     ${svgDefs()}
-    <text x="20" y="34" font-size="13.5" font-weight="700" fill="#0f172a">雙線圈磁場疊加（對應課本 p.51 例題 2-4）</text>
+    <text x="20" y="34" font-size="13.5" font-weight="700" fill="#0f172a">雙線圈磁場疊加</text>
     ${leftHelix.backLoops}${leftHelix.frontLoops}${polesTag(leftSol, lx)}
     ${rightHelix.backLoops}${rightHelix.frontLoops}${polesTag(rightSol, rx)}
     ${probesSvg}
@@ -1134,10 +1190,20 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, store }) {
     ${renderSwitch(rx, 320, cfg.rightSwitchClosed, cfg.rightSwitchClosed ? 'S2 通路' : 'S2 斷路')}
     <rect x="690" y="16" width="170" height="36" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.4" />
     <text x="775" y="39" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1d4ed8">← 回單一電磁鐵</text>
-    <text x="16" y="446" font-size="12" fill="#64748b">提示：點 S1／S2 獨立通斷觀察磁針平滑轉動；點左／右線圈可反接極性，比較甲、乙、丙三磁針偏轉與場強</text>
+    ${
+      showHand
+        ? renderFloatingRightHandGrip(cfg.solHandPos.x, cfg.solHandPos.y, {
+            rotDeg: (focusSol.active ? focusSol.axisSign : (focusWinding === 'front-down' ? 1 : -1) * (focusPol >= 0 ? 1 : -1)) >= 0 ? 90 : -90,
+            mode: 'solenoid',
+            active: focusSol.active,
+            opacity: state.viewOpts.rightHandOpacity,
+          })
+        : ''
+    }
+    <text x="16" y="446" font-size="11.5" fill="#64748b">點 S1／S2 獨立通斷；點左／右線圈反接電流，可拖曳右手分別對照兩線圈</text>
   `;
 
-  hitLayer.setTargets([
+  const dualTargets = [
     {
       id: 'd22-s1',
       label: '左線圈開關 S1',
@@ -1173,7 +1239,24 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, store }) {
       zIndex: 5,
       onTap: () => store.update((s) => { s.labs['2-2'].config.solenoidMode = 'single'; }),
     },
-  ]);
+  ];
+
+  if (showHand) {
+    dualTargets.push(
+      createRightHandHitTarget({
+        id: 'd22-sol-hand',
+        label: '安培右手（雙線圈對照）',
+        pos: cfg.solHandPos,
+        snapPos: { x: lx, y: cy },
+        dockPos: { x: 768, y: 268 },
+        setPos: (s, p) => { s.labs['2-2'].config.solHandPos = p; },
+        store,
+        popover,
+      })
+    );
+  }
+
+  hitLayer.setTargets(dualTargets);
 
   return {
     badge: res.status === STATUS.STOPPED ? '斷路' : '雙線圈疊加',
@@ -1185,8 +1268,8 @@ function renderDualSolenoidView({ state, cfg, svgEl, hitLayer, store }) {
 export const view22CurrentMag = {
   id: '2-2',
   subModes: [
-    { id: 'wire', label: '長直導線（實驗 2-1）' },
-    { id: 'solenoid', label: '螺線形線圈與電磁鐵' },
+    { id: 'wire', label: '載流長直導線' },
+    { id: 'solenoid', label: '螺線管與電磁鐵' },
   ],
   legend(state) {
     const base = [
@@ -1306,10 +1389,10 @@ export const view22CurrentMag = {
     return renderStraightWireView({ ...ctx, lab });
   },
   infoHtml: `
-    <h3>2-2 電流的磁效應（教材 p.45–51）</h3>
+    <h3>電流的磁效應</h3>
     <ul>
-      <li><strong>實驗 2-1 載流長直導線</strong>：通電導線在周圍建立磁場，強弱與電流 <code>I</code> 成正比、與距離 <code>r</code> 成反比。磁針在導線上／下方偏轉方向相反；可自由新增至 6 顆磁針同時對照不同位置。</li>
-      <li><strong>安培右手定則（長直導線）</strong>：右手大拇指指電流方向，彎曲四指即為同心圓磁場方向（<code>⊙</code> 流出紙面為逆時針，<code>⊗</code> 流入紙面為順時針）。可於「檢視設定」開關右側輔助右手圖。</li>
+      <li><strong>載流長直導線</strong>：通電導線在周圍建立磁場，強弱與電流 <code>I</code> 成正比、與距離 <code>r</code> 成反比。磁針在導線上／下方偏轉方向相反；可自由新增至 6 顆磁針同時對照不同位置。</li>
+      <li><strong>安培右手定則（長直導線）</strong>：右手大拇指指電流方向，彎曲四指即為同心圓磁場方向（<code>⊙</code> 流出紙面為逆時針，<code>⊗</code> 流入紙面為順時針）。右手輔助可直接拖到導線上疊合比對。</li>
       <li><strong>載流螺線形線圈與電磁鐵</strong>：右手四指沿電流彎曲，大拇指指管內磁場方向（指向 N 極）。增強方式：加大電流 <code>I</code>、增加<strong>單位長度匝數 <code>n = N/L</code></strong>、插入軟鐵芯。斷電時軟鐵芯磁性立即消失。</li>
     </ul>
     <div class="drawer-note">模型界線：磁針採物理磁力矩阻尼轉動，淨磁場為 0 時力矩為 0 而自然維持原指向；鐵芯採線性增幅示意，未建構磁飽和與磁滯曲線。</div>

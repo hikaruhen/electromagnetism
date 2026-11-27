@@ -1,294 +1,297 @@
-/**
- * Anatomically true Right-Hand Rule SVG visual aids (zero external assets).
- *
- * CRITICAL CHIRALITY RULE:
- *   NEVER horizontally mirror a right hand (scale(-1, 1) turns a right hand into a left hand!).
- *   - In-plane wire & solenoid grips use pure 2D rotation around +z, which preserves 3D right-handedness.
- *   - Out-of-page (⊙) and into-page (⊗) use two distinct dedicated right-hand views.
- *   - Open-palm rule (2-3A) uses 4 anatomically verified right-hand views for (I front/back) x (B up/down).
- */
-
-const SKIN_FILL = '#fde2c4';
-const SKIN_SHADE = '#f3c497';
-const SKIN_STROKE = '#9a5b32';
-const NAIL_FILL = '#fff5eb';
+import { clamp } from '../core/coords.js';
 
 /**
- * Canonical Right-Hand Grip around a vertical rod/coil:
- *   - Thumb points UP (-y in SVG = +y in World).
- *   - Four curled fingers wrap across the FRONT of the rod from LEFT to RIGHT (+x), fingertips on the right.
- *   - Palm wraps around the back of the rod.
+ * Natural, freely draggable semi-transparent Right-Hand Rule overlays.
  *
- * Pure 2D SVG rotation preserves right-handedness:
- *   rot =   0 deg : Thumb UP (+y),    front fingers LEFT -> RIGHT (+x)
- *   rot = 180 deg : Thumb DOWN (-y),  front fingers RIGHT -> LEFT (-x)
- *   rot = +90 deg : Thumb RIGHT (+x), front fingers TOP -> BOTTOM (-y)  [Textbook Fig 2-19 Solenoid right=N]
- *   rot = -90 deg : Thumb LEFT (-x),  front fingers BOTTOM -> TOP (+y)  [Solenoid left=N]
+ * Uses natural textbook-illustrated transparent PNGs (site/assets/hands/)
+ * plus a palette-matched organic Bezier back-of-right-hand fist for ⊗ into-page.
+ * NEVER horizontally mirrors a right hand (always preserves true right-hand chirality).
  */
-function rightHandGripGraphic(cx, cy, rotDeg, { mode = 'wire', scale = 1.0 } = {}) {
+
+const SKIN = '#f9b992';
+const SKIN_SHADE = '#e5a782';
+const INK = '#794229';
+
+function floatingTag(x, y, text, color = '#0f172a', bg = 'rgba(255,255,255,0.92)') {
+  const estW = Math.max(66, text.length * 10.5 + 16);
+  return `
+    <g pointer-events="none">
+      <rect x="${(x - estW / 2).toFixed(1)}" y="${(y - 11).toFixed(1)}" width="${estW.toFixed(1)}" height="21" rx="7" fill="${bg}" stroke="${color}" stroke-width="1.2" opacity="0.96" />
+      <text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="${color}">${text}</text>
+    </g>
+  `;
+}
+
+/**
+ * 2-2a Straight Wire (tabletop) & 2-2b Solenoid: Draggable Right-Hand Grip
+ *
+ * Canonical hand-grip.png (197x360):
+ *   - Thumb points straight UP (-y SVG = +y World)
+ *   - 4 curled fingers wrap across FRONT from LEFT to RIGHT (+x), nails on right
+ * Pure 2D rotation around center preserves true right-hand chirality:
+ *   rotDeg =   0 : Thumb UP (+y)   [NS wire +I]
+ *   rotDeg = 180 : Thumb DOWN (-y) [NS wire -I]
+ *   rotDeg = +90 : Thumb RIGHT (+x)[EW wire +I & Solenoid right=N]
+ *   rotDeg = -90 : Thumb LEFT (-x) [EW wire -I & Solenoid left=N]
+ */
+export function renderFloatingRightHandGrip(x, y, { rotDeg = 0, mode = 'wire', active = true, opacity = 0.86 } = {}) {
   const isSolenoid = mode === 'solenoid';
   const thumbColor = isSolenoid ? '#7c3aed' : '#059669';
   const fingerColor = isSolenoid ? '#059669' : '#7c3aed';
+  const effOpacity = active ? opacity : Math.min(0.36, opacity * 0.45);
+
+  const w = 96;
+  const h = 176;
+  const caption = !active
+    ? '右手輔助（未通電・可拖曳）'
+    : isSolenoid
+      ? (rotDeg > 0 ? '四指＝電流↓ ・ 拇指＝右端 N' : '四指＝電流↑ ・ 拇指＝左端 N')
+      : '拇指＝電流 I ・ 四指＝磁場 B';
 
   return `
-    <g transform="translate(${cx}, ${cy}) scale(${scale}) rotate(${rotDeg})">
-      <!-- Rod / coil core behind fingers -->
-      <rect x="-7" y="-44" width="14" height="88" rx="6" fill="${isSolenoid ? '#cbd5e1' : '#d97706'}" stroke="${isSolenoid ? '#64748b' : '#92400e'}" stroke-width="1.6" />
-
-      <!-- Back palm / wrist behind rod on the left side -->
-      <path d="M -28 24 C -36 16, -34 -14, -22 -22 L -6 -22 L -6 24 Z" fill="${SKIN_SHADE}" stroke="${SKIN_STROKE}" stroke-width="1.5" />
-      <!-- Wrist cuff -->
-      <path d="M -26 23 L -22 36 L 6 36 L 10 23 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" />
-
-      <!-- Right Thumb pointing UP along rod -->
-      <path d="M -14 -14 C -18 -30, -14 -45, -4 -46 C 5 -47, 8 -34, 6 -16 Z" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.6" />
-      <!-- Thumb nail (facing slightly right-front) -->
-      <ellipse cx="-2" cy="-38" rx="3.4" ry="4.8" fill="${NAIL_FILL}" stroke="${SKIN_STROKE}" stroke-width="0.9" />
-
-      <!-- Four curled fingers wrapping OVER the front of the rod from LEFT to RIGHT -->
-      <rect x="-19" y="-16" width="38" height="10" rx="5" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.4" />
-      <rect x="-20" y="-6"  width="41" height="10" rx="5" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.4" />
-      <rect x="-19" y="4"   width="39" height="10" rx="5" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.4" />
-      <rect x="-17" y="14"  width="34" height="9"  rx="4.5" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.4" />
-
-      <!-- Fingernails on the RIGHT tips (proving fingers curl LEFT -> RIGHT in front!) -->
-      <rect x="12" y="-14" width="5" height="6" rx="2" fill="${NAIL_FILL}" stroke="${SKIN_STROKE}" stroke-width="0.8" />
-      <rect x="14" y="-4"  width="5" height="6" rx="2" fill="${NAIL_FILL}" stroke="${SKIN_STROKE}" stroke-width="0.8" />
-      <rect x="13" y="6"   width="5" height="6" rx="2" fill="${NAIL_FILL}" stroke="${SKIN_STROKE}" stroke-width="0.8" />
-      <rect x="10" y="15.5" width="4.5" height="5.5" rx="2" fill="${NAIL_FILL}" stroke="${SKIN_STROKE}" stroke-width="0.8" />
-
-      <!-- Thumb direction arrow (I for wire, B/N for solenoid) -->
-      <line x1="-22" y1="-16" x2="-22" y2="-46" stroke="${thumbColor}" stroke-width="3.2" stroke-linecap="round" marker-end="url(#${isSolenoid ? 'arrow-b' : 'arrow-i'})" />
-
-      <!-- Four-finger wrap arrow across FRONT (LEFT -> RIGHT) -->
-      <path d="M -14 0 Q 2 3 26 0" fill="none" stroke="${fingerColor}" stroke-width="3" stroke-linecap="round" marker-end="url(#${isSolenoid ? 'arrow-i' : 'arrow-b'})" />
-    </g>
-  `;
-}
-
-/**
- * 2-2a Tabletop Straight Wire Ampère Right-Hand Rule Card
- * wireOrientation: 'NS' | 'EW'
- * wirePolarity: +1 (S->N or W->E) | -1 (N->S or E->W)
- */
-export function renderRightHandAmpereWireCard(x, y, { wireOrientation, wirePolarity, active }) {
-  let rotDeg = 0;
-  let dirHint = '拇指↑（南→北）｜上方偏東、下方偏西';
-  if (wireOrientation === 'NS') {
-    rotDeg = wirePolarity > 0 ? 0 : 180;
-    dirHint = wirePolarity > 0 ? '拇指↑：上方→右(東)、下方→左(西)' : '拇指↓：上方→左(西)、下方→右(東)';
-  } else {
-    rotDeg = wirePolarity > 0 ? 90 : -90;
-    dirHint = wirePolarity > 0 ? '拇指→：上方→下(南)、下方→上(北)' : '拇指←：上方→上(北)、下方→下(南)';
-  }
-
-  return `
-    <g class="right-hand-aid" transform="translate(${x}, ${y})" filter="url(#soft-shadow)">
-      <rect x="0" y="0" width="168" height="162" rx="12" fill="#ffffff" stroke="#a78bfa" stroke-width="1.6" />
-      <text x="10" y="20" font-size="12" font-weight="800" fill="#4c1d95">安培右手定則（長直導線）</text>
-      <g opacity="${active ? '1' : '0.35'}">
-        ${rightHandGripGraphic(84, 80, rotDeg, { mode: 'wire', scale: 0.92 })}
+    <g class="right-hand-aid" data-hand-mode="${mode}" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})">
+      <g opacity="${effOpacity.toFixed(2)}">
+        <g transform="rotate(${rotDeg})">
+          <!-- Natural transparent right-hand grip illustration -->
+          <image href="./assets/hands/hand-grip.png" x="${(-w / 2).toFixed(1)}" y="${(-h / 2).toFixed(1)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" />
+          <!-- Thumb vector arrow aligned along thumb -->
+          <line x1="0" y1="-34" x2="0" y2="-92" stroke="${thumbColor}" stroke-width="4" stroke-linecap="round" marker-end="url(#${isSolenoid ? 'arrow-b' : 'arrow-i'})" />
+          <!-- Four-finger wrap arrow across FRONT (LEFT -> RIGHT) -->
+          <path d="M -36 2 Q 2 10 46 2" fill="none" stroke="${fingerColor}" stroke-width="3.8" stroke-linecap="round" marker-end="url(#${isSolenoid ? 'arrow-i' : 'arrow-b'})" />
+        </g>
       </g>
-      ${
-        active
-          ? `<text x="84" y="138" text-anchor="middle" font-size="10.5" font-weight="700" fill="#059669">拇指＝電流 I　四指＝磁場 B</text>
-             <text x="84" y="153" text-anchor="middle" font-size="9.5" fill="#475569">${dirHint}</text>`
-          : `<text x="84" y="144" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">未通電（無導線磁場）</text>`
-      }
+      ${floatingTag(0, 74, caption, active ? '#4c1d95' : '#64748b')}
     </g>
   `;
 }
 
 /**
- * 2-2a Cross-Section Ampère Right-Hand Rule Card (⊙ Out of Page vs ⊗ Into Page)
- * Dedicated anatomically true right-hand views (never horizontally flipped!).
+ * 2-2a Cross-Section: Draggable Right-Hand Fist (⊙ Out of Page CCW vs ⊗ Into Page CW)
  */
-export function renderRightHandAmpereCrossCard(x, y, { wirePolarity, active }) {
+export function renderFloatingRightHandCross(x, y, { wirePolarity = 1, active = true, opacity = 0.86 } = {}) {
   const isOut = wirePolarity > 0;
+  const effOpacity = active ? opacity : Math.min(0.36, opacity * 0.45);
 
-  // Dedicated anatomically recognizable right-hand fist viewed along thumb axis (with wrist & segmented curled fingers)
-  const handSvg = isOut
+  const handBody = isOut
     ? `
-      <!-- ⊙ Out of page: Right fist facing viewer; thumb tip ⊙ in front-center, 4 segmented curled fingers wrap CCW -->
-      <g transform="translate(86, 78)">
-        <!-- Wrist extending down-right -->
-        <path d="M 10 18 L 28 36 L 8 42 L -6 22 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" />
-        <!-- Four segmented curled fingers wrapping COUNTERCLOCKWISE around the center -->
-        <path d="M 14 22 C 30 16, 34 -4, 24 -20 C 16 -30, -4 -32, -16 -24 C -28 -16, -30 4, -20 18 C -12 28, 4 28, 14 22 Z" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.6" />
-        <!-- Finger separation ridges & knuckles -->
-        <path d="M 24 -6 L 12 -3" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M 10 -26 L 6 -13" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M -14 -22 L -8 -11" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M -25 2 L -13 2" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <!-- Fingertip & nail curving CCW toward bottom-right -->
-        <ellipse cx="-12" cy="17" rx="5.5" ry="4" transform="rotate(28 -12 17)" fill="${NAIL_FILL}" stroke="${SKIN_STROKE}" stroke-width="1" />
-        <!-- Right Thumb tip pointing straight OUT toward viewer (⊙) -->
-        <circle cx="2" cy="-1" r="12.5" fill="${SKIN_FILL}" stroke="${SKIN_STROKE}" stroke-width="1.8" />
-        <path d="M -5 -7 Q 2 -11 9 -7" fill="none" stroke="${SKIN_STROKE}" stroke-width="1" opacity="0.7" />
-        <circle cx="2" cy="-1" r="4.4" fill="#059669" />
-        <!-- Bold CCW purple magnetic field arc around fist -->
-        <path d="M 38 4 A 38 38 0 1 0 20 33" fill="none" stroke="#7c3aed" stroke-width="3.2" stroke-linecap="round" marker-end="url(#arrow-b)" />
-      </g>
+      <!-- Natural transparent right-hand fist facing viewer (⊙ out of page, fingers curl CCW) -->
+      <image href="./assets/hands/hand-fist-out.png" x="-58" y="-66" width="116" height="136" preserveAspectRatio="xMidYMid meet" />
+      <!-- Green ⊙ thumb indicator -->
+      <circle cx="4" cy="-6" r="10" fill="rgba(255,255,255,0.9)" stroke="#059669" stroke-width="2.2" />
+      <circle cx="4" cy="-6" r="3.8" fill="#059669" />
+      <!-- Bold CCW purple magnetic field arc -->
+      <path d="M 52 10 A 52 52 0 1 0 28 45" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow-b)" />
     `
     : `
-      <!-- ⊗ Into page: Right fist seen from wrist/back side as thumb points INTO page; 4 fingers wrap CW -->
-      <g transform="translate(86, 78)">
-        <!-- Wrist extending down-left -->
-        <path d="M -10 18 L -28 36 L -8 42 L 6 22 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" />
-        <!-- Back of right fist wrapping CLOCKWISE -->
-        <path d="M -14 22 C -30 16, -34 -4, -24 -20 C -16 -30, 4 -32, 16 -24 C 28 -16, 30 4, 20 18 C 12 28, -4 28, -14 22 Z" fill="${SKIN_SHADE}" stroke="${SKIN_STROKE}" stroke-width="1.6" />
-        <!-- Back knuckle ridges -->
-        <path d="M -24 -6 L -12 -3" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M -10 -26 L -6 -13" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M 14 -22 L 8 -11" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M 25 2 L 13 2" stroke="${SKIN_STROKE}" stroke-width="1.3" stroke-linecap="round" />
-        <!-- Thumb base receding INTO page (⊗) -->
-        <circle cx="-2" cy="-1" r="12.5" fill="#ffffff" stroke="#059669" stroke-width="2" />
-        <line x1="-8" y1="-7" x2="4" y2="5" stroke="#059669" stroke-width="2.4" stroke-linecap="round" />
-        <line x1="-8" y1="5" x2="4" y2="-7" stroke="#059669" stroke-width="2.4" stroke-linecap="round" />
-        <!-- Bold CW purple magnetic field arc around fist -->
-        <path d="M -38 4 A 38 38 0 1 1 -20 33" fill="none" stroke="#7c3aed" stroke-width="3.2" stroke-linecap="round" marker-end="url(#arrow-b)" />
+      <!-- Palette-matched organic Bezier dorsal RIGHT-HAND fist (wrist bottom-right, thumb into page ⊗, fingers curl CW) -->
+      <g>
+        <!-- Forearm/wrist entering smoothly from bottom-right -->
+        <path d="M 10 26 C 20 38, 28 48, 36 60 L 54 48 C 46 34, 38 22, 30 12 Z" fill="${SKIN}" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round" />
+        <!-- Back of right hand + curled fingers wrapping CLOCKWISE (left -> top -> right) -->
+        <path d="M -26 24 C -42 12, -46 -12, -34 -30 C -22 -46, 4 -50, 24 -38 C 40 -28, 46 -6, 36 16 C 28 32, 8 38, -10 34 C -18 32, -22 28, -26 24 Z" fill="${SKIN}" stroke="${INK}" stroke-width="2.2" />
+        <!-- Soft dorsal shading & natural knuckle creases -->
+        <path d="M -30 -8 C -16 -14, 6 -14, 24 -4 C 32 2, 34 14, 24 24 C 12 32, -10 32, -22 22 C -32 14, -36 2, -30 -8 Z" fill="${SKIN_SHADE}" opacity="0.55" />
+        <path d="M -24 -28 C -18 -20, -14 -14, -10 -10" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round" />
+        <path d="M -4 -42 C -2 -32, -1 -24, 0 -18" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round" />
+        <path d="M 18 -34 C 14 -26, 12 -20, 10 -14" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round" />
+        <path d="M 34 -12 C 26 -10, 20 -8, 15 -6" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round" />
+        <!-- Foreshortened thumb tucked on left pointing INTO page (⊗) -->
+        <circle cx="-6" cy="2" r="13" fill="rgba(255,255,255,0.92)" stroke="#059669" stroke-width="2.4" />
+        <line x1="-12" y1="-4" x2="0" y2="8" stroke="#059669" stroke-width="2.6" stroke-linecap="round" />
+        <line x1="-12" y1="8" x2="0" y2="-4" stroke="#059669" stroke-width="2.6" stroke-linecap="round" />
+        <!-- Bold CW purple magnetic field arc -->
+        <path d="M -52 10 A 52 52 0 1 1 -28 45" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow-b)" />
       </g>
     `;
 
+  const caption = !active
+    ? '右手輔助（未通電・可拖曳）'
+    : isOut
+      ? '拇指 ⊙ 出紙面 ・ 四指逆時針'
+      : '拇指 ⊗ 入紙面 ・ 四指順時針';
+
   return `
-    <g class="right-hand-aid" transform="translate(${x}, ${y})" filter="url(#soft-shadow)">
-      <rect x="0" y="0" width="172" height="162" rx="12" fill="#ffffff" stroke="#a78bfa" stroke-width="1.6" />
-      <text x="10" y="20" font-size="12" font-weight="800" fill="#4c1d95">安培右手定則（穿板視角）</text>
-      <g opacity="${active ? '1' : '0.35'}">
-        ${handSvg}
+    <g class="right-hand-aid" data-hand-mode="cross" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})">
+      <g opacity="${effOpacity.toFixed(2)}">
+        ${handBody}
       </g>
-      ${
-        active
-          ? `<text x="86" y="138" text-anchor="middle" font-size="10.8" font-weight="700" fill="#059669">${isOut ? '拇指 ⊙ 朝向你（出紙面）' : '拇指 ⊗ 指向內（入紙面）'}</text>
-             <text x="86" y="153" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7c3aed">${isOut ? '四指逆時針 → 磁場逆時針' : '四指順時針 → 磁場順時針'}</text>`
-          : `<text x="86" y="144" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">未通電（無導線磁場）</text>`
-      }
+      ${floatingTag(0, 74, caption, active ? '#4c1d95' : '#64748b')}
     </g>
   `;
 }
 
 /**
- * 2-2b Solenoid Ampère Right-Hand Rule Card
- * axisSign: +1 (Right end N, front current DOWN -> rotDeg = +90)
- *         | -1 (Left end N, front current UP   -> rotDeg = -90)
- */
-export function renderRightHandAmpereSolenoidCard(x, y, { axisSign, active }) {
-  const rotDeg = axisSign >= 0 ? 90 : -90;
-  const nSide = axisSign >= 0 ? '右端 N 極' : '左端 N 極';
-  const curDir = axisSign >= 0 ? '前方電流 ↓' : '前方電流 ↑';
-
-  return `
-    <g class="right-hand-aid" transform="translate(${x}, ${y})" filter="url(#soft-shadow)">
-      <rect x="0" y="0" width="188" height="160" rx="12" fill="#ffffff" stroke="#a78bfa" stroke-width="1.6" />
-      <text x="10" y="20" font-size="12" font-weight="800" fill="#4c1d95">安培右手定則（螺線管）</text>
-      <g opacity="${active ? '1' : '0.35'}">
-        ${rightHandGripGraphic(94, 78, rotDeg, { mode: 'solenoid', scale: 0.94 })}
-      </g>
-      ${
-        active
-          ? `<text x="94" y="136" text-anchor="middle" font-size="10.8" font-weight="700" fill="#059669">四指沿${curDir}</text>
-             <text x="94" y="152" text-anchor="middle" font-size="11" font-weight="800" fill="#7c3aed">大拇指指向 → ${nSide}</text>`
-          : `<text x="94" y="142" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">未通電（線圈無磁場）</text>`
-      }
-    </g>
-  `;
-}
-
-/**
- * 2-3A Right-Hand Open-Palm Rule Card (Textbook Fig 2-23)
+ * 2-3a Rail Wire: Draggable Natural Open Right Hand (Right-Hand Open-Palm Rule)
  *
- * View orientation inside card:
- *   - Vertical axis on card = Real vertical magnetic field B (↑ N-up / ↓ S-up)
- *   - Horizontal axis on card = Real rail force F (← Left / → Right)
- *   - Depth axis (⊙ toward viewer / ⊗ away) = Real short-rod current I (前/下 vs 後/上)
- *
- * True 3D right-hand open-palm check (4 states):
- *   1. B ↑, I 前(⊙) => Right palm faces LEFT (← F)
- *   2. B ↑, I 後(⊗) => Right palm faces RIGHT (→ F)
- *   3. B ↓, I 前(⊙) => Right palm faces RIGHT (→ F)
- *   4. B ↓, I 後(⊗) => Right palm faces LEFT (← F)
+ * Uses natural transparent hand-open-palm.png (214x360, true right hand, palm facing outward,
+ * 4 straight fingers UP, thumb RIGHT).
+ * - Never horizontally mirrored! Rotated 0° when B ↑ (N-up) or 180° when B ↓ (S-up).
+ * - Displays crisp, unmistakable I (thumb), B (4 fingers), and F (palm outward) arrows & direction tags.
  */
-export function renderRightHandOpenPalmCard(x, y, { currentPolarity, fieldMode, forceDirX, active }) {
+export function renderFloatingRightHandOpenPalm(
+  x,
+  y,
+  { currentPolarity = -1, fieldMode = 'up', forceDirX = -1, active = true, opacity = 0.86 } = {}
+) {
   const isParallel = fieldMode === 'parallel';
   const bUp = fieldMode !== 'down';
-  const iFront = currentPolarity < 0; // -1 = back->front (前)
+  const iFront = currentPolarity < 0;
+  const effOpacity = active ? opacity : Math.min(0.36, opacity * 0.45);
+  const rotDeg = isParallel ? 0 : bUp ? 0 : 180;
 
-  let palmSvg = '';
+  const w = 104;
+  const h = 175;
+
+  let overlayVectors = '';
   if (isParallel) {
-    palmSvg = `
-      <g transform="translate(86, 76)">
-        <line x1="-26" y1="22" x2="-26" y2="-24" stroke="#059669" stroke-width="3.2" marker-end="url(#arrow-i)" />
-        <line x1="26" y1="22" x2="26" y2="-24" stroke="#7c3aed" stroke-width="3.2" marker-end="url(#arrow-b)" />
-        <text x="0" y="4" text-anchor="middle" font-size="15" font-weight="800" fill="#4f46e5">I ∥ B</text>
-        <text x="0" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="#475569">平行不受力 F = 0</text>
-      </g>
+    overlayVectors = `
+      <line x1="-18" y1="30" x2="-18" y2="-56" stroke="#059669" stroke-width="3.6" marker-end="url(#arrow-i)" />
+      <line x1="18" y1="30" x2="18" y2="-56" stroke="#7c3aed" stroke-width="3.6" marker-end="url(#arrow-b)" />
+      ${floatingTag(0, 4, 'I ∥ B 平行不受力', '#4f46e5')}
     `;
   } else {
-    // Draw true side-3D open right hand:
-    // Four extended fingers point along B (up or down), thumb points along I (out/front or in/back), palm faces F (left or right)!
-    const fingerDirY = bUp ? -1 : 1; // -1 = UP in SVG, +1 = DOWN in SVG
-    const palmDirX = forceDirX !== 0 ? forceDirX : -1; // -1 = palm faces LEFT, +1 = palm faces RIGHT
-    const palmColor = palmDirX < 0 ? SKIN_FILL : SKIN_FILL;
+    const fDir = forceDirX !== 0 ? forceDirX : -1;
+    const bDy = bUp ? -1 : 1;
+    // B arrow along the 4 straight fingers (up when B↑, down when B↓)
+    // I label on thumb (current direction back->front vs front->back)
+    // F bold orange arrow pushing outward from palm along actual rail direction (← or →)
+    const thumbSideX = bUp ? 42 : -42;
+    const thumbSideY = bUp ? 12 : -12;
+    overlayVectors = `
+      <!-- B vector along 4 straight fingers -->
+      <line x1="0" y1="${bDy * 8}" x2="0" y2="${bDy * 86}" stroke="#7c3aed" stroke-width="3.8" stroke-linecap="round" marker-end="url(#arrow-b)" />
+      ${floatingTag(bUp ? -36 : 36, bDy * 66, bUp ? '四指 B↑' : '四指 B↓', '#7c3aed')}
 
-    // Hand slab centered at (86, 80)
-    const fStartY = fingerDirY * 4;
-    const fEndY = fingerDirY * 42;
-    const palmMidY = fingerDirY * 14;
-    const thumbX = iFront ? -palmDirX * 20 : -palmDirX * 16;
-    const thumbY = -fingerDirY * 2;
+      <!-- I vector indicator at thumb -->
+      <circle cx="${thumbSideX}" cy="${thumbSideY}" r="10" fill="rgba(255,255,255,0.92)" stroke="#059669" stroke-width="2.2" />
+      ${
+        iFront
+          ? `<circle cx="${thumbSideX}" cy="${thumbSideY}" r="3.8" fill="#059669" />`
+          : `<line x1="${thumbSideX - 4.5}" y1="${thumbSideY - 4.5}" x2="${thumbSideX + 4.5}" y2="${thumbSideY + 4.5}" stroke="#059669" stroke-width="2.2" />
+             <line x1="${thumbSideX - 4.5}" y1="${thumbSideY + 4.5}" x2="${thumbSideX + 4.5}" y2="${thumbSideY - 4.5}" stroke="#059669" stroke-width="2.2" />`
+      }
+      ${floatingTag(thumbSideX + (bUp ? 12 : -12), thumbSideY + 24, iFront ? '拇指 I(前)' : '拇指 I(後)', '#059669')}
 
-    palmSvg = `
-      <g transform="translate(86, 82)">
-        <!-- Wrist cuff -->
-        <rect x="-10" y="${bUp ? 12 : -26}" width="20" height="13" rx="3" fill="#e2e8f0" stroke="#64748b" stroke-width="1.2" />
-        <!-- Connected thumb extending organically from palm base -->
-        <path d="M ${-palmDirX * 8} ${bUp ? 10 : -10} Q ${thumbX} ${bUp ? 12 : -12} ${thumbX} ${thumbY} Q ${thumbX} ${bUp ? -10 : 10} ${-palmDirX * 6} ${bUp ? -6 : 6} Z" fill="${iFront ? SKIN_FILL : SKIN_SHADE}" stroke="${SKIN_STROKE}" stroke-width="1.5" />
-        <!-- Palm / hand blade with four straight fingers -->
-        <rect x="-11" y="${bUp ? -40 : -14}" width="22" height="54" rx="8" fill="${palmColor}" stroke="${SKIN_STROKE}" stroke-width="1.6" />
-        <!-- Four straight fingers lines -->
-        <line x1="-5" y1="${bUp ? -40 : 12}" x2="-5" y2="${bUp ? -12 : 40}" stroke="${SKIN_STROKE}" stroke-width="1.1" />
-        <line x1="0"  y1="${bUp ? -40 : 12}" x2="0"  y2="${bUp ? -12 : 40}" stroke="${SKIN_STROKE}" stroke-width="1.1" />
-        <line x1="5"  y1="${bUp ? -40 : 12}" x2="5"  y2="${bUp ? -12 : 40}" stroke="${SKIN_STROKE}" stroke-width="1.1" />
-
-        <!-- Highlighted PALM side edge (bright orange glow showing palm-outward face!) -->
-        <line x1="${palmDirX * 11}" y1="${bUp ? -32 : -8}" x2="${palmDirX * 11}" y2="${bUp ? 8 : 32}" stroke="#ea580c" stroke-width="3.2" stroke-linecap="round" />
-
-        <!-- Thumb tip direction indicator (⊙ toward viewer / ⊗ away) -->
-        <circle cx="${thumbX}" cy="${thumbY}" r="8.5" fill="${iFront ? SKIN_FILL : '#ffffff'}" stroke="${iFront ? SKIN_STROKE : '#059669'}" stroke-width="1.6" />
-        ${
-          iFront
-            ? `<circle cx="${thumbX}" cy="${thumbY}" r="3.4" fill="#059669" />`
-            : `<line x1="${thumbX - 4}" y1="${thumbY - 4}" x2="${thumbX + 4}" y2="${thumbY + 4}" stroke="#059669" stroke-width="2" />
-               <line x1="${thumbX - 4}" y1="${thumbY + 4}" x2="${thumbX + 4}" y2="${thumbY - 4}" stroke="#059669" stroke-width="2" />`
-        }
-        <text x="${thumbX}" y="${thumbY + 22}" text-anchor="middle" font-size="10" font-weight="800" fill="#059669">拇指 I(${iFront ? '前⊙' : '後⊗'})</text>
-
-        <!-- B Vector (Four straight fingers) -->
-        <line x1="0" y1="${fStartY}" x2="0" y2="${fEndY + fingerDirY * 10}" stroke="#7c3aed" stroke-width="3" marker-end="url(#arrow-b)" />
-        <text x="18" y="${fEndY}" font-size="10.5" font-weight="800" fill="#7c3aed">四指 B${bUp ? '↑' : '↓'}</text>
-
-        <!-- F Vector (Pushing straight OUT from palm face!) -->
-        <line x1="${palmDirX * 13}" y1="${palmMidY}" x2="${palmDirX * 56}" y2="${palmMidY}" stroke="#ea580c" stroke-width="3.8" stroke-linecap="round" marker-end="url(#arrow-f)" />
-        <text x="${palmDirX * 42}" y="${palmMidY - 9}" text-anchor="middle" font-size="11" font-weight="800" fill="#ea580c">掌心 F${palmDirX < 0 ? '←' : '→'}</text>
-      </g>
+      <!-- Bold F vector pushing straight out from palm center toward rail force direction -->
+      <line x1="${fDir * 6}" y1="${bDy * 6}" x2="${fDir * 68}" y2="${bDy * 6}" stroke="#ea580c" stroke-width="4.8" stroke-linecap="round" marker-end="url(#arrow-f)" />
+      ${floatingTag(fDir * 44, bDy * 6 - 20, fDir < 0 ? '掌心 F←' : '掌心 F→', '#ea580c')}
     `;
   }
 
+  const caption = !active
+    ? '右手開掌（未通電・可拖曳）'
+    : isParallel
+      ? 'I ∥ B（不受力 F = 0）'
+      : '拖曳右手至導線上對照';
+
   return `
-    <g class="right-hand-aid" transform="translate(${x}, ${y})" filter="url(#soft-shadow)">
-      <rect x="0" y="0" width="174" height="172" rx="12" fill="#ffffff" stroke="#fdba74" stroke-width="1.6" />
-      <text x="10" y="20" font-size="12" font-weight="800" fill="#9a3412">右手開掌定則（立體對照）</text>
-      <g opacity="${active ? '1' : '0.35'}">
-        ${palmSvg}
+    <g class="right-hand-aid" data-hand-mode="open-palm" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})">
+      <g opacity="${effOpacity.toFixed(2)}">
+        <g transform="rotate(${rotDeg})">
+          <image href="./assets/hands/hand-open-palm.png" x="${(-w / 2).toFixed(1)}" y="${(-h / 2).toFixed(1)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" />
+        </g>
+        ${overlayVectors}
       </g>
-      ${
-        active
-          ? `<text x="87" y="160" text-anchor="middle" font-size="10" font-weight="700" fill="#475569">拇指 I・四指 B・掌心向外 F</text>`
-          : `<text x="87" y="160" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">未通電（I = 0，不受力）</text>`
-      }
+      ${floatingTag(0, 96, caption, active ? '#9a3412' : '#64748b')}
     </g>
   `;
+}
+
+/**
+ * Shared HitLayer target factory for any freely draggable Right Hand overlay.
+ * Allows dragging anywhere over the canvas, keyboard arrow nudging, and tap popover
+ * (snap to apparatus, return to side dock, toggle translucency, or hide).
+ */
+export function createRightHandHitTarget({
+  id,
+  label,
+  pos,
+  snapPos,
+  dockPos,
+  setPos,
+  store,
+  popover,
+}) {
+  return {
+    id,
+    label: `${label}（拖曳移動至指定位置對照，點擊可貼齊裝置或調透明度）`,
+    svgRect: { x: pos.x - 46, y: pos.y - 54, width: 92, height: 108 },
+    zIndex: 8,
+    draggable: true,
+    onDragStart: () => ({ x: pos.x, y: pos.y }),
+    onDragMove: (svgPt, startSvg, snap) => {
+      const nx = clamp(snap.x + (svgPt.x - startSvg.x), 66, 814);
+      const ny = clamp(snap.y + (svgPt.y - startSvg.y), 66, 392);
+      store.update((s) => setPos(s, { x: nx, y: ny }));
+    },
+    onDragCancel: (snap) => {
+      if (!snap) return;
+      store.update((s) => setPos(s, { x: snap.x, y: snap.y }));
+    },
+    onKeyNudge: (dx, dy) => {
+      store.update((s) => {
+        const cur = pos;
+        setPos(s, {
+          x: clamp(cur.x + dx * 28, 66, 814),
+          y: clamp(cur.y - dy * 28, 66, 392),
+        });
+      });
+    },
+    onTap: (el) => {
+      const buildSpec = () => {
+        const vo = store.getState().viewOpts;
+        return {
+          id: `pop-${id}`,
+          title: '右手輔助工具',
+          rebuild: buildSpec,
+          groups: [
+            {
+              label: '快速定位',
+              options: [
+                {
+                  text: '貼齊裝置對照',
+                  closeAfter: true,
+                  onClick: () => store.update((s) => setPos(s, { x: snapPos.x, y: snapPos.y })),
+                },
+                {
+                  text: '歸回側邊停靠',
+                  closeAfter: true,
+                  onClick: () => store.update((s) => setPos(s, { x: dockPos.x, y: dockPos.y })),
+                },
+              ],
+            },
+            {
+              label: '透明度（疊放導線上時可透視）',
+              options: [
+                {
+                  text: '半透明 70%',
+                  active: vo.rightHandOpacity <= 0.75,
+                  onClick: () => store.update((s) => { s.viewOpts.rightHandOpacity = 0.7; }),
+                },
+                {
+                  text: '清晰 95%',
+                  active: vo.rightHandOpacity > 0.75,
+                  onClick: () => store.update((s) => { s.viewOpts.rightHandOpacity = 0.95; }),
+                },
+              ],
+            },
+            {
+              label: '顯示狀態',
+              options: [
+                {
+                  text: '暫時隱藏右手（可由檢視設定重開）',
+                  danger: true,
+                  closeAfter: true,
+                  onClick: () => store.update((s) => { s.viewOpts.showRightHandAid = false; }),
+                },
+              ],
+            },
+          ],
+        };
+      };
+      popover.open(el, buildSpec());
+    },
+  };
 }
 
 /**

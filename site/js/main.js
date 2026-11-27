@@ -44,6 +44,13 @@ const btnCloseDrawer = document.getElementById('btn-close-drawer');
 const hitLayer = new HitLayer(stageEl, svgEl, hitLayerEl);
 const popover = new PopoverManager(popoverEl, store);
 
+const TAB_TITLES = {
+  '2-1': '磁鐵與磁場',
+  '2-2': '電流磁效應',
+  '2-3': '磁力與電動機',
+  '2-4': '電磁感應',
+};
+
 let lastSubmodeKey = '';
 let lastLegendKey = '';
 let lastDrawerTab = '';
@@ -111,7 +118,7 @@ function renderChrome(state, activeView) {
   // Info drawer contents (only update when tab changes so scroll position persists)
   if (lastDrawerTab !== state.activeTab) {
     lastDrawerTab = state.activeTab;
-    drawerTitle.textContent = `${state.activeTab} 原理與模型說明`;
+    drawerTitle.textContent = `${TAB_TITLES[state.activeTab] || ''} 原理與說明`;
     drawerBody.innerHTML = activeView.infoHtml;
   }
 }
@@ -189,10 +196,10 @@ btnViewOpts.addEventListener('click', () => {
       rebuild: buildSpec,
       groups: [
         {
-          label: '手勢輔助影像（2-2 安培右手／2-3 右手開掌）',
+          label: '可拖曳右手輔助（安培右手／右手開掌）',
           options: [
             {
-              text: s.viewOpts.showRightHandAid ? '右手定則輔助圖：開' : '右手定則輔助圖：關',
+              text: s.viewOpts.showRightHandAid ? '右手輔助：開' : '右手輔助：關',
               active: s.viewOpts.showRightHandAid,
               onClick: () =>
                 store.update((st) => {
@@ -202,7 +209,7 @@ btnViewOpts.addEventListener('click', () => {
           ],
         },
         {
-          label: '電流表示法（預設為教材傳統電流 I）',
+          label: '電流表示法（預設為傳統電流 I）',
           options: [
             {
               text: s.viewOpts.showElectronFlow ? '顯示電子流 e⁻：開' : '顯示電子流 e⁻：關',
@@ -215,7 +222,7 @@ btnViewOpts.addEventListener('click', () => {
           ],
         },
         {
-          label: '進階教學補充（課本 p.57 Q4）',
+          label: '進階顯示',
           options: [
             {
               text: s.viewOpts.showMotorForces ? '電動機顯示受力 F：開' : '電動機顯示受力 F：關',
