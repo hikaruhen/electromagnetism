@@ -6,6 +6,7 @@ import {
   stepRailWire,
 } from '../physics/lorentzAndMotor.js';
 import { FORCE_MOTOR_CONSTANTS as FMC, STATUS } from '../physics/constants.js';
+import { renderRightHandOpenPalmCard } from '../ui/rightHandAid.js';
 import {
   renderBattery,
   renderCurrentFlowPath,
@@ -96,6 +97,8 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     `;
   }
 
+  const showHand = state.viewOpts.showRightHandAid;
+
   svgEl.innerHTML = `
     ${svgDefs()}
     <!-- Transparent acrylic tray -->
@@ -127,18 +130,30 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
     ${renderSwitch(swX, swY, cfg.railSwitchClosed)}
 
     <!-- Right-hand Open Palm Summary Card -->
-    <g transform="translate(692, 58)">
-      <rect x="0" y="0" width="172" height="170" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
-      <text x="12" y="24" font-size="13" font-weight="700" fill="#0f172a">右手開掌定則</text>
-      <text x="12" y="48" font-size="12" fill="#059669">● 拇指：電流 I（${evalRes.currentMag === 0 ? '0' : cfg.railCurrentPolarity < 0 ? '後→前' : '前→後'}）</text>
-      <text x="12" y="70" font-size="12" fill="#7c3aed">● 四指：磁場 B</text>
-      <text x="20" y="88" font-size="11.5" fill="#7c3aed">${evalRes.bLabel}</text>
-      <text x="12" y="114" font-size="12.5" font-weight="700" fill="#ea580c">● 掌心：受力 F</text>
-      <text x="20" y="134" font-size="12" font-weight="700" fill="#0f172a">
+    <g transform="translate(690, 20)">
+      <rect x="0" y="0" width="174" height="152" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+      <text x="12" y="22" font-size="12.5" font-weight="700" fill="#0f172a">右手開掌定則讀值</text>
+      <text x="12" y="44" font-size="11.5" fill="#059669">● 拇指：電流 I（${evalRes.currentMag === 0 ? '0' : cfg.railCurrentPolarity < 0 ? '後→前' : '前→後'}）</text>
+      <text x="12" y="64" font-size="11.5" fill="#7c3aed">● 四指：磁場 B</text>
+      <text x="20" y="81" font-size="11" fill="#7c3aed">${evalRes.bLabel}</text>
+      <text x="12" y="103" font-size="12" font-weight="700" fill="#ea580c">● 掌心：受力 F</text>
+      <text x="20" y="121" font-size="11.5" font-weight="700" fill="#0f172a">
         ${evalRes.forceDirX === 0 ? '0（不受力）' : evalRes.forceDirX < 0 ? '← 向左' : '向右 →'}（|F|=${evalRes.forceMag.toFixed(1)}）
       </text>
-      <text x="12" y="158" font-size="11" fill="#64748b">位置 x = ${prog.rodX.toFixed(2)}</text>
+      <text x="12" y="141" font-size="11" fill="#64748b">位置 x = ${prog.rodX.toFixed(2)}</text>
     </g>
+
+    <!-- Right-Hand Open-Palm Visual Aid Card -->
+    ${
+      showHand
+        ? renderRightHandOpenPalmCard(690, 182, {
+            currentPolarity: cfg.railCurrentPolarity,
+            fieldMode: cfg.railFieldMode,
+            forceDirX: evalRes.forceDirX,
+            active: evalRes.currentMag > 0,
+          })
+        : ''
+    }
 
     <text x="16" y="446" font-size="12" fill="#64748b">提示：點開關通電後按「▶ 播放」觀察短銅線滑動；點電池反接電流、點磁鐵翻轉 N／S 或測平行不受力；可拖曳短銅線復位</text>
   `;

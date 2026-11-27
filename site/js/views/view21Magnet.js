@@ -1,11 +1,13 @@
-import { clamp, svgToWorld, worldToSvg, worldVecToSvgDeg } from '../core/coords.js';
+import { clamp, svgToWorld, worldToSvg } from '../core/coords.js';
 import {
   evaluateMagnetField,
   isInsideMagnetBody,
   stepMagnetization,
   traceMagneticFieldLines,
 } from '../physics/magnetField.js';
+import { COMPASS_DYNAMICS, stepCompassNeedle } from '../physics/compassDynamics.js';
 import { STATUS } from '../physics/constants.js';
+import { renderAddCompassPill } from '../ui/rightHandAid.js';
 import { renderCompass, svgDefs } from '../ui/svgPrimitives.js';
 
 const ORIGIN = { x: 440, y: 230 };
@@ -169,6 +171,24 @@ export const view21Magnet = {
     const res = stepMagnetization(lab.config, lab.progress, dt);
     lab.progress = res.progress;
   },
+  tickCompasses(state, dt) {
+    const lab = state.labs['2-1'];
+    if (lab.subMode !== 'field') return false;
+    const cfg = lab.config;
+    let moved = false;
+    for (const c of cfg.compasses) {
+      const f = evaluateMagnetField(c.x, c.y, cfg.magnets);
+      const prevAngle = c.angleRad;
+      const next = stepCompassNeedle(c, f, dt);
+      c.angleRad = next.angleRad;
+      c.omega = next.omega;
+      c.turningDir = next.turningDir;
+      if (!next.settled || Math.abs(next.angleRad - prevAngle) > 1e-5) {
+        moved = true;
+      }
+    }
+    return moved;
+  },
   render({ state, svgEl, canvasEl, hitLayer, popover, store }) {
     const lab = state.labs['2-1'];
     const cfg = lab.config;
@@ -179,7 +199,7 @@ export const view21Magnet = {
       return renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store });
     }
 
-    // 2-1A Field Lines + Iron Filings + Draggable Magnets & Compasses
+    // 2-1A Field Lines + Iron Filings + Draggable Magnets & Compasses (1..6)
     if (cfg.showFilings) {
       drawIronFilings(canvasEl, svgEl, cfg.magnets);
     } else {
@@ -213,30 +233,43 @@ export const view21Magnet = {
       const f = evaluateMagnetField(c.x, c.y, cfg.magnets);
       if (f.status === STATUS.ZERO) zeroFound = true;
       const sp = worldToSvg(c.x, c.y, ORIGIN, SCALE);
-      const degSvg = f.angleRad === null ? 0 : worldVecToSvgDeg(f.bx, f.by);
+      const degSvg = -(c.angleRad * 180) / Math.PI;
       return { ...c, sp, f, degSvg, label: `磁針 ${idx + 1}` };
     });
 
     const compassesSvg = compassInfos
       .map((c) =>
         renderCompass(c.sp.x, c.sp.y, 24, c.degSvg, {
-          indeterminate: c.f.status === STATUS.ZERO,
+          zeroField: c.f.status === STATUS.ZERO,
+          turningDir: c.turningDir || 0,
           label: c.label,
           showRose: false,
         })
       )
       .join('');
 
+    const addPillX = 728;
+    const addPillY = 14;
+
     svgEl.innerHTML = `
       ${svgDefs()}
       <g>${fieldSvg}</g>
       <g>${magnetsSvg}</g>
       <g>${compassesSvg}</g>
-      <text x="16" y="446" font-size="12" fill="#64748b">提示：直接拖曳磁鐵或磁針觀察；點擊磁鐵可翻轉極性、旋轉或切換同名極／異名極／U形磁鐵</text>
+      ${renderAddCompassPill(addPillX, addPillY, cfg.compasses.length, COMPASS_DYNAMICS.MAX_COMPASSES)}
+      <text x="16" y="446" font-size="12" fill="#64748b">提示：拖曳磁鐵或磁針觀察轉動；點右上「＋ 加磁針」可增至 6 顆；點擊磁鐵翻轉／換組合，點磁針可移除</text>
     `;
 
     // Build hit targets
-    const targets = [];
+    const targets = [
+      {
+        id: 'm21-add-compass',
+        label: `新增磁針（目前 ${cfg.compasses.length} / ${COMPASS_DYNAMICS.MAX_COMPASSES} 顆）`,
+        svgRect: { x: addPillX, y: addPillY - 2, width: 136, height: 44 },
+        zIndex: 7,
+        onTap: () => store.addCompass('2-1'),
+      },
+    ];
 
     for (const mag of cfg.magnets) {
       const sp = worldToSvg(mag.x, mag.y, ORIGIN, SCALE);
@@ -362,7 +395,7 @@ export const view21Magnet = {
     for (const comp of compassInfos) {
       targets.push({
         id: `m21-${comp.id}`,
-        label: `${comp.label}（拖曳探測磁場方向）`,
+        label: `${comp.label}（拖曳探測磁場方向，點擊移至中央或移除）`,
         svgRect: { x: comp.sp.x - 26, y: comp.sp.y - 26, width: 52, height: 52 },
         zIndex: 4,
         draggable: true,
@@ -396,24 +429,34 @@ export const view21Magnet = {
           });
         },
         onTap: (el) => {
-          const f = evaluateMagnetField(comp.x, comp.y, store.getState().labs['2-1'].config.magnets);
+          const curCfg = store.getState().labs['2-1'].config;
+          const f = evaluateMagnetField(comp.x, comp.y, curCfg.magnets);
+          const opts = [
+            {
+              text: '移至畫面中央 (0, 0)',
+              closeAfter: true,
+              onClick: () =>
+                store.update((s) => {
+                  const targetC = s.labs['2-1'].config.compasses.find((c) => c.id === comp.id);
+                  if (targetC) { targetC.x = 0; targetC.y = 0; }
+                }),
+            },
+          ];
+          if (curCfg.compasses.length > COMPASS_DYNAMICS.MIN_COMPASSES) {
+            opts.push({
+              text: '移除此磁針',
+              danger: true,
+              closeAfter: true,
+              onClick: () => store.removeCompass('2-1', comp.id),
+            });
+          }
           popover.open(el, {
             id: `pop-${comp.id}`,
             title: `${comp.label}讀值`,
             groups: [
               {
-                label: f.status === STATUS.ZERO ? '磁場相消（零場點）' : `相對磁場強度 ≈ ${f.magnitude.toFixed(2)}`,
-                options: [
-                  {
-                    text: '移至畫面中央 (0, 0)',
-                    closeAfter: true,
-                    onClick: () =>
-                      store.update((s) => {
-                        const targetC = s.labs['2-1'].config.compasses.find((c) => c.id === comp.id);
-                        if (targetC) { targetC.x = 0; targetC.y = 0; }
-                      }),
-                  },
-                ],
+                label: f.status === STATUS.ZERO ? '淨磁場 ≈ 0（不受磁力矩，維持原方向）' : `相對磁場強度 ≈ ${f.magnitude.toFixed(2)}`,
+                options: opts,
               },
             ],
           });
@@ -428,8 +471,8 @@ export const view21Magnet = {
       badge: zeroFound ? '零場點' : '磁場觀察',
       status: zeroFound ? STATUS.ZERO : STATUS.ACTIVE,
       text: zeroFound
-        ? '偵測到磁場相消零點（|B| ≈ 0），磁針無固定指向（顯示 ?）'
-        : `磁力線由 N 出發繞回 S 且不相交｜磁針 1 相對場強 ≈ ${primary.f.magnitude.toFixed(2)}`,
+        ? '偵測到磁場相消零點（|B| ≈ 0），該處磁針不受磁力矩、維持原指向'
+        : `磁針數 ${cfg.compasses.length}/6｜磁力線由 N 出發繞回 S 且不相交（磁針 1 場強 ≈ ${primary.f.magnitude.toFixed(2)}）`,
     };
   },
   infoHtml: `

@@ -42,9 +42,19 @@ export function svgDefs() {
 /**
  * Render a laboratory compass at (cx, cy) with radius r.
  * angleSvgDeg: SVG degrees where 0 = pointing right (+x), -90 = pointing up (North).
- * If indeterminate === true (|B| ≈ 0), renders dashed ring and '?' instead of fake fixed heading.
+ *
+ * Always renders a real physical magnetic needle (never '?').
+ * - zeroField: draws a subtle dashed violet outer ring indicating |B_net| ≈ 0 (zero torque; needle rests in place).
+ * - turningDir: +1 (CCW world / CCW SVG) or -1 (CW) shows a crisp curved turn-direction arc while rotating.
+ * - selected: highlights the active compass in multi-compass tabletop mode.
  */
-export function renderCompass(cx, cy, r, angleSvgDeg, { indeterminate = false, label = '', showRose = true } = {}) {
+export function renderCompass(
+  cx,
+  cy,
+  r,
+  angleSvgDeg,
+  { zeroField = false, turningDir = 0, selected = false, label = '', showRose = true } = {}
+) {
   const rose = showRose
     ? `
       <text x="${cx}" y="${cy - r + 11}" text-anchor="middle" font-size="9" font-weight="700" fill="#64748b">N</text>
@@ -54,30 +64,50 @@ export function renderCompass(cx, cy, r, angleSvgDeg, { indeterminate = false, l
     `
     : '';
 
-  const needleLen = r * 0.68;
-  const needleW = Math.max(4, r * 0.2);
+  const needleLen = r * 0.7;
+  const needleW = Math.max(4, r * 0.21);
 
-  const needle = indeterminate
-    ? `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="14" font-weight="800" fill="#4f46e5">?</text>
-       <circle cx="${cx}" cy="${cy}" r="${(r * 0.55).toFixed(1)}" fill="none" stroke="#6366f1" stroke-dasharray="3 3" stroke-width="1.5" />`
-    : `
-      <g transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${angleSvgDeg.toFixed(1)})">
-        <polygon points="0,${-needleW} ${needleLen.toFixed(1)},0 0,${needleW}" fill="#dc2626" />
-        <polygon points="0,${-needleW} ${(-needleLen).toFixed(1)},0 0,${needleW}" fill="#334155" />
-        <circle cx="0" cy="0" r="3" fill="#f8fafc" stroke="#0f172a" stroke-width="1.2" />
-      </g>
-    `;
+  const zeroRing = zeroField
+    ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r + 4).toFixed(1)}" fill="none" stroke="#6366f1" stroke-dasharray="4 3" stroke-width="1.8" opacity="0.85" />`
+    : '';
+
+  const selectRing = selected
+    ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r + 5).toFixed(1)}" fill="none" stroke="#2563eb" stroke-width="2.2" opacity="0.8" />`
+    : '';
+
+  // Subtle curved turn-direction cue while compass needle is actively swinging under magnetic torque
+  let turnCue = '';
+  if (turningDir !== 0) {
+    const ar = r + 7;
+    // In SVG (y-down), world CCW (+1) is decreasing SVG angle (sweep-flag 0); world CW (-1) is sweep-flag 1
+    const arcD =
+      turningDir > 0
+        ? `M ${(cx + ar * 0.75).toFixed(1)} ${(cy - ar * 0.66).toFixed(1)} A ${ar} ${ar} 0 0 0 ${(cx - ar * 0.75).toFixed(1)} ${(cy - ar * 0.66).toFixed(1)}`
+        : `M ${(cx - ar * 0.75).toFixed(1)} ${(cy - ar * 0.66).toFixed(1)} A ${ar} ${ar} 0 0 1 ${(cx + ar * 0.75).toFixed(1)} ${(cy - ar * 0.66).toFixed(1)}`;
+    turnCue = `<path d="${arcD}" fill="none" stroke="#ea580c" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arrow-f)" opacity="0.9" />`;
+  }
+
+  const needle = `
+    <g class="compass-needle" data-angle-deg="${angleSvgDeg.toFixed(1)}" transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${angleSvgDeg.toFixed(1)})">
+      <polygon points="0,${-needleW} ${needleLen.toFixed(1)},0 0,${needleW}" fill="#dc2626" />
+      <polygon points="0,${-needleW} ${(-needleLen).toFixed(1)},0 0,${needleW}" fill="#334155" />
+      <circle cx="0" cy="0" r="3" fill="#f8fafc" stroke="#0f172a" stroke-width="1.2" />
+    </g>
+  `;
 
   const tag = label
-    ? `<text x="${cx}" y="${cy + r + 14}" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">${label}</text>`
+    ? `<text x="${cx.toFixed(1)}" y="${(cy + r + 14).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">${label}</text>`
     : '';
 
   return `
     <g class="svg-compass" filter="url(#soft-shadow)">
-      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="#ffffff" stroke="#475569" stroke-width="2.2" />
+      ${selectRing}
+      ${zeroRing}
+      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="#ffffff" stroke="${selected ? '#1d4ed8' : '#475569'}" stroke-width="2.2" />
       <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r - 3}" fill="none" stroke="#e2e8f0" stroke-width="1" />
       ${rose}
       ${needle}
+      ${turnCue}
       ${tag}
     </g>
   `;

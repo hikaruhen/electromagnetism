@@ -189,6 +189,19 @@ btnViewOpts.addEventListener('click', () => {
       rebuild: buildSpec,
       groups: [
         {
+          label: '手勢輔助影像（2-2 安培右手／2-3 右手開掌）',
+          options: [
+            {
+              text: s.viewOpts.showRightHandAid ? '右手定則輔助圖：開' : '右手定則輔助圖：關',
+              active: s.viewOpts.showRightHandAid,
+              onClick: () =>
+                store.update((st) => {
+                  st.viewOpts.showRightHandAid = !st.viewOpts.showRightHandAid;
+                }),
+            },
+          ],
+        },
+        {
           label: '電流表示法（預設為教材傳統電流 I）',
           options: [
             {
@@ -261,14 +274,21 @@ function loop(ts) {
 
   const state = store.getState();
   const activeView = VIEWS[state.activeTab];
+  const speedScale = state.playIntent.slow ? 0.35 : 1.0;
   let needsRender = false;
 
   if (store.isSimulationRunning() && activeView.usesPlayback(state)) {
-    const scale = state.playIntent.slow ? 0.35 : 1.0;
-    activeView.step(state, rawDt * scale);
+    activeView.step(state, rawDt * speedScale);
     needsRender = true;
   } else if (activeView.tickManualDecay && activeView.tickManualDecay(state, rawDt)) {
     needsRender = true;
+  }
+
+  // Smooth physical torque settling for compass needles (always pauses when popover freezes simulation)
+  if (!state.transient.frozenByPopover && activeView.tickCompasses) {
+    if (activeView.tickCompasses(state, rawDt * speedScale)) {
+      needsRender = true;
+    }
   }
 
   if (needsRender) {

@@ -1,11 +1,19 @@
+import { COMPASS_DYNAMICS, createNeedleState } from '../physics/compassDynamics.js';
+
 /**
  * Central application state store.
  * Cleanly separates:
  *   - config     : device setup & parameters
- *   - progress   : time-evolving state & history (magnetization, kinematics, waveform)
+ *   - progress   : time-evolving state & history (compass needles, magnetization, kinematics, waveform)
  *   - playIntent : user's desired play/pause & speed (default PAUSED)
  *   - transient  : open popover / modal freeze state (never corrupts progress)
  */
+
+let nextCompassSeq = 100;
+function makeCompassId(prefix) {
+  nextCompassSeq += 1;
+  return `${prefix}-${nextCompassSeq}`;
+}
 
 export function createInitialState() {
   return {
@@ -13,6 +21,7 @@ export function createInitialState() {
     viewOpts: {
       showElectronFlow: false,
       showMotorForces: false,
+      showRightHandAid: true, // Default ON so students immediately connect hand rule with vectors
     },
     playIntent: {
       playing: false, // Default PAUSED per requirement #3
@@ -33,9 +42,10 @@ export function createInitialState() {
           magnets: [
             { id: 'mag-1', type: 'bar', x: 0, y: 0, angle: Math.PI, halfLength: 1.65, strength: 1, flipped: false },
           ],
+          // 1..6 freely addable/removable compasses, each with smooth physical needle state
           compasses: [
-            { id: 'comp-1', x: 0, y: 2.35 },
-            { id: 'comp-2', x: 3.1, y: 0 },
+            { id: 'comp-1', x: 0, y: 2.35, ...createNeedleState(0) },
+            { id: 'comp-2', x: 3.1, y: 0, ...createNeedleState(Math.PI) },
           ],
           // Activity 2-1 Magnetization
           magnetY: 4.2,
@@ -58,7 +68,18 @@ export function createInitialState() {
           wirePolarity: 1, // +1: S->N (tabletop) or ⊙ out (cross-section)
           wireOrientation: 'NS', // 'NS' | 'EW'
           earthFieldEnabled: true,
-          wireCompass: { placement: 'below', distance: 1.0, lateralOffset: 0, x: 2.3, y: 0 },
+          // Tabletop compasses (1..6), each independently configurable above/below wire & distance r
+          selectedTableCompassId: 'wt-1',
+          wireTableCompasses: [
+            { id: 'wt-1', placement: 'below', distance: 1.0, alongPos: 0, lateralOffset: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+          ],
+          // Cross-section compasses (1..6), all draggable, start pointing North normally (never '?')
+          wireCrossCompasses: [
+            { id: 'wc-1', x: 2.4, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+            { id: 'wc-2', x: 0, y: 2.4, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+            { id: 'wc-3', x: -2.4, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+            { id: 'wc-4', x: 0, y: -2.4, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+          ],
           // 2-2b Solenoid
           solenoidMode: 'single', // 'single' | 'dual'
           solSwitchClosed: false,
@@ -68,8 +89,12 @@ export function createInitialState() {
           solTurns: 12,
           solLength: 4.4,
           coreX: 5.0,
-          solCompass: { x: 3.7, y: 0 },
           solEarthEnabled: false,
+          // Solenoid compasses (1..6), start pointing North normally (never '?')
+          solCompasses: [
+            { id: 'sc-1', x: 3.7, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+            { id: 'sc-2', x: -3.7, y: 0, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) },
+          ],
           // Dual solenoid (Example 2-4)
           leftSwitchClosed: false,
           rightSwitchClosed: false,
@@ -77,6 +102,11 @@ export function createInitialState() {
           rightPolarity: 1,
           leftWinding: 'front-up',
           rightWinding: 'front-up',
+          dualNeedleStates: {
+            jia: createNeedleState(COMPASS_DYNAMICS.NORTH_RAD),
+            yi: createNeedleState(COMPASS_DYNAMICS.NORTH_RAD),
+            bing: createNeedleState(COMPASS_DYNAMICS.NORTH_RAD),
+          },
         },
         progress: {
           flowPhase: 0,
@@ -138,6 +168,26 @@ export function createInitialState() {
   };
 }
 
+/**
+ * Pick the candidate slot farthest from existing compasses so newly added compasses never pile on top of each other.
+ */
+function pickBestSlot(existing, candidates, distFn) {
+  let best = candidates[0];
+  let bestMinDist = -1;
+  for (const cand of candidates) {
+    let minDist = Infinity;
+    for (const ex of existing) {
+      const d = distFn(cand, ex);
+      if (d < minDist) minDist = d;
+    }
+    if (minDist > bestMinDist) {
+      bestMinDist = minDist;
+      best = cand;
+    }
+  }
+  return best;
+}
+
 export function createStore() {
   let state = createInitialState();
   const listeners = new Set();
@@ -164,7 +214,6 @@ export function createStore() {
       state.activeTab = tab;
       state.transient.popoverTarget = null;
       state.transient.frozenByPopover = false;
-      // Switching lab defaults to paused so students inspect the new apparatus first
       state.playIntent.playing = false;
       notify();
     },
@@ -194,6 +243,112 @@ export function createStore() {
       state.transient.frozenByPopover = frozen;
       state.transient.popoverTarget = frozen ? target : null;
       notify();
+    },
+    addCompass(scope) {
+      if (scope === '2-1') {
+        const list = state.labs['2-1'].config.compasses;
+        if (list.length >= COMPASS_DYNAMICS.MAX_COMPASSES) return false;
+        const slot = pickBestSlot(
+          list,
+          [
+            { x: 0, y: 2.35 },
+            { x: 3.1, y: 0 },
+            { x: 0, y: -2.35 },
+            { x: -3.1, y: 0 },
+            { x: 2.4, y: 2.1 },
+            { x: -2.4, y: -2.1 },
+          ],
+          (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+        );
+        list.push({ id: makeCompassId('comp'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
+        notify();
+        return true;
+      }
+      if (scope === '2-2-table') {
+        const cfg = state.labs['2-2'].config;
+        const list = cfg.wireTableCompasses;
+        if (list.length >= COMPASS_DYNAMICS.MAX_COMPASSES) return false;
+        const slot = pickBestSlot(
+          list,
+          [
+            { alongPos: 0, placement: 'below', distance: 1.0 },
+            { alongPos: 0.95, placement: 'above', distance: 1.0 },
+            { alongPos: -0.95, placement: 'below', distance: 2.0 },
+            { alongPos: 1.85, placement: 'above', distance: 2.0 },
+            { alongPos: -1.85, placement: 'above', distance: 1.0 },
+            { alongPos: 0.45, placement: 'below', distance: 1.5 },
+          ],
+          (a, b) => Math.abs(a.alongPos - b.alongPos) + (a.placement === b.placement ? 0 : 0.3)
+        );
+        const item = {
+          id: makeCompassId('wt'),
+          placement: slot.placement,
+          distance: slot.distance,
+          alongPos: slot.alongPos,
+          lateralOffset: 0,
+          ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD),
+        };
+        list.push(item);
+        cfg.selectedTableCompassId = item.id;
+        notify();
+        return true;
+      }
+      if (scope === '2-2-cross') {
+        const list = state.labs['2-2'].config.wireCrossCompasses;
+        if (list.length >= COMPASS_DYNAMICS.MAX_COMPASSES) return false;
+        const slot = pickBestSlot(
+          list,
+          [
+            { x: 2.4, y: 0 },
+            { x: 0, y: 2.4 },
+            { x: -2.4, y: 0 },
+            { x: 0, y: -2.4 },
+            { x: 3.3, y: 2.2 },
+            { x: -3.3, y: -2.2 },
+          ],
+          (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+        );
+        list.push({ id: makeCompassId('wc'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
+        notify();
+        return true;
+      }
+      if (scope === '2-2-solenoid') {
+        const list = state.labs['2-2'].config.solCompasses;
+        if (list.length >= COMPASS_DYNAMICS.MAX_COMPASSES) return false;
+        const slot = pickBestSlot(
+          list,
+          [
+            { x: 3.7, y: 0 },
+            { x: -3.7, y: 0 },
+            { x: 0, y: 2.35 },
+            { x: 0, y: -2.35 },
+            { x: 2.6, y: 1.95 },
+            { x: -2.6, y: 1.95 },
+          ],
+          (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+        );
+        list.push({ id: makeCompassId('sc'), x: slot.x, y: slot.y, ...createNeedleState(COMPASS_DYNAMICS.NORTH_RAD) });
+        notify();
+        return true;
+      }
+      return false;
+    },
+    removeCompass(scope, id) {
+      let list = null;
+      if (scope === '2-1') list = state.labs['2-1'].config.compasses;
+      else if (scope === '2-2-table') list = state.labs['2-2'].config.wireTableCompasses;
+      else if (scope === '2-2-cross') list = state.labs['2-2'].config.wireCrossCompasses;
+      else if (scope === '2-2-solenoid') list = state.labs['2-2'].config.solCompasses;
+
+      if (!list || list.length <= COMPASS_DYNAMICS.MIN_COMPASSES) return false;
+      const idx = list.findIndex((c) => c.id === id);
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      if (scope === '2-2-table' && state.labs['2-2'].config.selectedTableCompassId === id) {
+        state.labs['2-2'].config.selectedTableCompassId = list[0].id;
+      }
+      notify();
+      return true;
     },
     resetCurrentLab() {
       const fresh = createInitialState();
