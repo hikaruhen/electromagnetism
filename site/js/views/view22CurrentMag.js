@@ -177,14 +177,14 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
     wirePathD = `M ${battX} ${battY + 46} L ${battX} ${swY} L ${swX + 20} ${swY} M ${swX - 20} ${swY} L 200 ${swY} L 200 ${wireCenterY} L 500 ${wireCenterY} L 500 ${topY} L ${battX} ${topY} L ${battX} ${battY - 46}`;
   }
 
-  const wireStroke = `
+  const wireBaseStroke = `
     <path d="${wirePathD}" fill="none" stroke="#b45309" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round" />
-    ${renderCurrentFlowPath(wirePathD, selectedRes.circuitActive, lab.progress.flowPhase, {
-      showElectron: showE,
-      reverse: cfg.wirePolarity < 0,
-      speedScale: Math.max(1, cfg.wireCells),
-    })}
   `;
+  const wireFlowOverlay = renderCurrentFlowPath(wirePathD, selectedRes.circuitActive, lab.progress.flowPhase, {
+    showElectron: showE,
+    reverse: cfg.wirePolarity < 0,
+    speedScale: Math.max(1, cfg.wireCells),
+  });
 
   // Highlight all usable straight test wire segments (both vertical & horizontal!)
   const testSeg = !isEW
@@ -336,10 +336,11 @@ function renderStraightWireView({ state, lab, svgEl, hitLayer, popover, store })
       <text x="92" y="356" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">${selAbove ? '導線上方' : '導線下方'} r=${selectedComp.distance.toFixed(1)}</text>
     </g>
 
-    <!-- Proper depth stack: Below compasses -> Wire -> Above compasses -->
+    <!-- Proper depth stack: Below compasses -> Wire Base + Test Segment -> Current Flow Arrows -> Above compasses -->
     ${belowCompassesSvg}
-    ${wireStroke}
+    ${wireBaseStroke}
     ${testSeg}
+    ${wireFlowOverlay}
     ${aboveCompassesSvg}
     ${currentArrow}
     ${renderBattery(battX, battY, cfg.wireCells, -cfg.wirePolarity, { vertical: true, label: `電池 (${cfg.wireCells}顆)` })}

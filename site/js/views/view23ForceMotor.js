@@ -18,6 +18,7 @@ import {
   renderAddHandPill,
   renderFloatingRightHandOpenPalm,
 } from '../ui/rightHandAid.js';
+import { getAutoOpenPalmEuler, wrapDeg } from '../ui/rightHand3d.js';
 import {
   renderBattery,
   renderCurrentFlowPath,
@@ -195,19 +196,22 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
   }
 
   const handsList = cfg.railHands || [];
-  const handsSvg = showHand
-    ? handsList
-        .map((h) =>
-          renderFloatingRightHandOpenPalm(h.x, h.y, {
-            currentPolarity: cfg.railCurrentPolarity,
-            fieldMode: cfg.railFieldMode,
-            forceDirX: evalRes.forceDirX,
-            active: evalRes.currentMag > 0,
-            opacity: state.viewOpts.rightHandOpacity,
-          })
-        )
-        .join('')
-    : '';
+  const handRenders = showHand
+    ? handsList.map((h) => ({
+        hand: h,
+        rendered: renderFloatingRightHandOpenPalm(h.x, h.y, {
+          currentPolarity: cfg.railCurrentPolarity,
+          fieldMode: cfg.railFieldMode,
+          rx: h.rx || 0,
+          ry: h.ry || 0,
+          rz: h.rz || 0,
+          autoAlign: h.autoAlign !== false,
+          active: evalRes.currentMag > 0,
+          opacity: state.viewOpts.rightHandOpacity,
+        }),
+      }))
+    : [];
+  const handsSvg = handRenders.map((hr) => hr.rendered.svg).join('');
 
   const addHandX = 18;
   const addHandY = 16;
@@ -437,25 +441,136 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
   ];
 
   if (showHand) {
-    handsList.forEach((h, idx) => {
+    handRenders.forEach(({ hand: h, rendered }, idx) => {
+      const baseId = idx === 0 ? 'r23-rail-hand' : `r23-rail-hand-${h.id}`;
+      const getCurrentAngles = (curCfg, curHand) => {
+        if (curHand.autoAlign !== false) {
+          return getAutoOpenPalmEuler(curCfg.railCurrentPolarity, curCfg.railFieldMode);
+        }
+        return { rx: curHand.rx || 0, ry: curHand.ry || 0, rz: curHand.rz || 0 };
+      };
+
       targets.push(
         createRightHandHitTarget({
-          id: idx === 0 ? 'r23-rail-hand' : `r23-rail-hand-${h.id}`,
-          label: `右手開掌 ${idx + 1}（載流導線受力）`,
+          id: baseId,
+          label: `3D 右手開掌 ${idx + 1}（拖曳移動位置；點擊調整 X／Y／Z 三軸旋轉或自動對齊）`,
           pos: h,
-          boxSize: { w: 96, h: 124 },
+          boxSize: { w: 94, h: 118 },
           snapPos: { x: rodMidX, y: rodMidY },
-          dockPos: { x: 776, y: 300 },
+          dockPos: { x: 768, y: 292 },
           setPos: (s, p) => {
             const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
             if (target) { target.x = p.x; target.y = p.y; }
           },
           canRemove: true,
           onRemove: () => store.removeRightHand('2-3-rail', h.id),
+          extraGroups: (st) => {
+            const curCfg = st.labs['2-3'].config;
+            const curH = curCfg.railHands.find((x) => x.id === h.id) || h;
+            const ang = getCurrentAngles(curCfg, curH);
+            const setAxis = (axis, val) => {
+              store.update((s) => {
+                const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
+                if (!target) return;
+                if (target.autoAlign !== false) {
+                  const seed = getAutoOpenPalmEuler(s.labs['2-3'].config.railCurrentPolarity, s.labs['2-3'].config.railFieldMode);
+                  target.rx = seed.rx;
+                  target.ry = seed.ry;
+                  target.rz = seed.rz;
+                  target.autoAlign = false;
+                }
+                target[axis] = wrapDeg(val);
+              });
+            };
+            const bumpAxis = (axis, delta) => {
+              const cur = getCurrentAngles(store.getState().labs['2-3'].config, store.getState().labs['2-3'].config.railHands.find((x) => x.id === h.id) || h);
+              setAxis(axis, cur[axis] + delta);
+            };
+            return [
+              {
+                label: '3D 自由旋轉（X／Y／Z 三軸）',
+                sliders: [
+                  { id: 'rx', label: 'X 軸俯仰', min: -180, max: 180, step: 5, value: wrapDeg(ang.rx), unit: '°', onInput: (v) => setAxis('rx', v) },
+                  { id: 'ry', label: 'Y 軸左右轉', min: -180, max: 180, step: 5, value: wrapDeg(ang.ry), unit: '°', onInput: (v) => setAxis('ry', v) },
+                  { id: 'rz', label: 'Z 軸滾轉', min: -180, max: 180, step: 5, value: wrapDeg(ang.rz), unit: '°', onInput: (v) => setAxis('rz', v) },
+                ],
+                options: [
+                  { text: 'X +90°', onClick: () => bumpAxis('rx', 90) },
+                  { text: 'Y +90°', onClick: () => bumpAxis('ry', 90) },
+                  { text: 'Z +90°', onClick: () => bumpAxis('rz', 90) },
+                ],
+              },
+              {
+                options: [
+                  {
+                    text: '自動對齊 I·B·F',
+                    active: curH.autoAlign !== false,
+                    onClick: () =>
+                      store.update((s) => {
+                        const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
+                        if (target) { target.autoAlign = true; target.rx = 0; target.ry = 0; target.rz = 0; }
+                      }),
+                  },
+                ],
+              },
+            ];
+          },
           store,
           popover,
         })
       );
+
+      // Direct on-canvas ↻3D orbit drag knob (dx -> Y-axis yaw, dy -> X-axis pitch; tap bumps Z +90°!)
+      const kp = rendered.orbitKnobPos;
+      targets.push({
+        id: idx === 0 ? 'r23-rail-hand-rot3d' : `r23-rail-hand-rot3d-${h.id}`,
+        label: `3D 旋轉把手（拖曳自由轉動 X／Y 軸，點擊 Z 軸轉 90°）`,
+        svgRect: { x: kp.x - 22, y: kp.y - 22, width: 44, height: 44 },
+        zIndex: 9,
+        draggable: true,
+        onDragStart: () => {
+          const curCfg = store.getState().labs['2-3'].config;
+          const curH = curCfg.railHands.find((x) => x.id === h.id) || h;
+          const seed = getCurrentAngles(curCfg, curH);
+          return { rx: seed.rx, ry: seed.ry, rz: seed.rz, autoAlign: curH.autoAlign !== false };
+        },
+        onDragMove: (svgPt, startSvg, snap) => {
+          const dx = svgPt.x - startSvg.x;
+          const dy = svgPt.y - startSvg.y;
+          store.update((s) => {
+            const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
+            if (!target) return;
+            target.autoAlign = false;
+            target.ry = wrapDeg(snap.ry + dx * 1.45);
+            target.rx = wrapDeg(snap.rx + dy * 1.45);
+            target.rz = snap.rz;
+          });
+        },
+        onDragCancel: (snap) => {
+          if (!snap) return;
+          store.update((s) => {
+            const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
+            if (target) {
+              target.rx = snap.rx;
+              target.ry = snap.ry;
+              target.rz = snap.rz;
+              target.autoAlign = snap.autoAlign;
+            }
+          });
+        },
+        onTap: () => {
+          store.update((s) => {
+            const curCfg = s.labs['2-3'].config;
+            const target = curCfg.railHands.find((x) => x.id === h.id);
+            if (!target) return;
+            const seed = getCurrentAngles(curCfg, target);
+            target.autoAlign = false;
+            target.rx = seed.rx;
+            target.ry = seed.ry;
+            target.rz = wrapDeg(seed.rz + 90);
+          });
+        },
+      });
     });
   }
 

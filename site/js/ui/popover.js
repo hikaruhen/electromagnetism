@@ -120,26 +120,67 @@ export class PopoverManager {
         gEl.appendChild(lbl);
       }
 
-      const row = document.createElement('div');
-      row.className = 'popover-row';
+      if (grp.sliders && grp.sliders.length) {
+        const list = document.createElement('div');
+        list.className = 'pop-slider-list';
+        for (const sl of grp.sliders) {
+          const sRow = document.createElement('label');
+          sRow.className = 'pop-slider-row';
 
-      for (const opt of grp.options) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `pop-btn${opt.active ? ' active' : ''}${opt.danger ? ' danger' : ''}`;
-        btn.textContent = opt.text;
-        btn.addEventListener('click', () => {
-          opt.onClick();
-          if (opt.closeAfter) {
-            this.close();
-          } else if (spec.rebuild) {
-            this.refresh(spec.rebuild());
-          }
-        });
-        row.appendChild(btn);
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'pop-slider-name';
+          nameSpan.textContent = sl.label;
+
+          const input = document.createElement('input');
+          input.type = 'range';
+          input.className = 'pop-slider-input';
+          input.min = String(sl.min ?? -180);
+          input.max = String(sl.max ?? 180);
+          input.step = String(sl.step ?? 5);
+          input.value = String(sl.value ?? 0);
+          if (sl.id) input.dataset.sliderId = sl.id;
+          input.setAttribute('aria-label', sl.label);
+
+          const valSpan = document.createElement('span');
+          valSpan.className = 'pop-slider-val';
+          valSpan.textContent = `${sl.value ?? 0}${sl.unit || ''}`;
+
+          input.addEventListener('input', () => {
+            const v = Number(input.value);
+            valSpan.textContent = `${v}${sl.unit || ''}`;
+            sl.onInput(v);
+          });
+
+          sRow.appendChild(nameSpan);
+          sRow.appendChild(input);
+          sRow.appendChild(valSpan);
+          list.appendChild(sRow);
+        }
+        gEl.appendChild(list);
       }
 
-      gEl.appendChild(row);
+      if (grp.options && grp.options.length) {
+        const row = document.createElement('div');
+        row.className = 'popover-row';
+
+        for (const opt of grp.options) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `pop-btn${opt.active ? ' active' : ''}${opt.danger ? ' danger' : ''}`;
+          btn.textContent = opt.text;
+          btn.addEventListener('click', () => {
+            opt.onClick();
+            if (opt.closeAfter) {
+              this.close();
+            } else if (spec.rebuild) {
+              this.refresh(spec.rebuild());
+            }
+          });
+          row.appendChild(btn);
+        }
+
+        gEl.appendChild(row);
+      }
       this.el.appendChild(gEl);
     }
   }

@@ -31,7 +31,11 @@ const btnSlow = document.getElementById('btn-slow');
 const btnStep = document.getElementById('btn-step');
 const btnReset = document.getElementById('btn-reset');
 const btnViewOpts = document.getElementById('btn-view-opts');
+const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnInfo = document.getElementById('btn-info');
+const landscapeBanner = document.getElementById('landscape-banner');
+const btnLandscapeFs = document.getElementById('btn-landscape-fs');
+const btnDismissBanner = document.getElementById('btn-dismiss-banner');
 
 const statusBadge = document.getElementById('status-badge');
 const statusText = document.getElementById('status-text');
@@ -254,6 +258,64 @@ function setInfoOpen(open) {
 
 btnInfo.addEventListener('click', () => setInfoOpen(infoDrawer.classList.contains('hidden')));
 btnCloseDrawer.addEventListener('click', () => setInfoOpen(false));
+
+// Landscape Fullscreen toggle (requests native fullscreen + landscape orientation lock where supported)
+function syncFullscreenBtn() {
+  if (!btnFullscreen) return;
+  const isFs = Boolean(document.fullscreenElement);
+  btnFullscreen.textContent = isFs ? '⤢ 退出全螢幕' : '⛶ 全螢幕';
+  btnFullscreen.classList.toggle('active', isFs);
+  btnFullscreen.setAttribute('aria-pressed', String(isFs));
+}
+
+async function enterLandscapeFullscreen() {
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch (_) {
+    // Some browsers or embedded webviews restrict fullscreen; fall back gracefully
+  }
+  try {
+    if (screen.orientation && screen.orientation.lock) {
+      await screen.orientation.lock('landscape');
+    }
+  } catch (_) {
+    // Orientation lock is only allowed on supported mobile/tablet fullscreen contexts
+  }
+  syncFullscreenBtn();
+  renderAll();
+}
+
+async function toggleLandscapeFullscreen() {
+  if (document.fullscreenElement) {
+    try {
+      await document.exitFullscreen();
+    } catch (_) {}
+    syncFullscreenBtn();
+    renderAll();
+  } else {
+    await enterLandscapeFullscreen();
+  }
+}
+
+if (btnFullscreen) {
+  btnFullscreen.addEventListener('click', () => { toggleLandscapeFullscreen(); });
+}
+if (btnLandscapeFs) {
+  btnLandscapeFs.addEventListener('click', () => { enterLandscapeFullscreen(); });
+}
+if (btnDismissBanner && landscapeBanner) {
+  btnDismissBanner.addEventListener('click', () => {
+    landscapeBanner.classList.add('dismissed');
+    renderAll();
+  });
+}
+document.addEventListener('fullscreenchange', () => {
+  syncFullscreenBtn();
+  renderAll();
+});
+syncFullscreenBtn();
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !infoDrawer.classList.contains('hidden')) {

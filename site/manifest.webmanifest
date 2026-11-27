@@ -1,0 +1,9 @@
+{
+  "name": "電與磁互動實驗室",
+  "short_name": "電與磁實驗室",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb"
+}

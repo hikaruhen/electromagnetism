@@ -255,27 +255,125 @@ export function renderOutInSymbol(cx, cy, r, mode, color = '#059669') {
 }
 
 /**
- * Render animated/static current flow indicator dashes along an SVG path.
- * When active === false, renders nothing (no fake motion!).
+ * Parse M/L commands from an SVG path string into straight line segments [{x1,y1,x2,y2,len,ux,uy,angDeg}].
+ * Used by renderCurrentFlowPath to place unobtrusive directional chevron arrowheads along wires.
+ */
+function parseStraightSegments(pathD) {
+  const segs = [];
+  const tokens = pathD.match(/[MLml]|-?\d*\.?\d+/g);
+  if (!tokens) return segs;
+  let cmd = '';
+  let cx = 0;
+  let cy = 0;
+  let i = 0;
+  while (i < tokens.length) {
+    const tk = tokens[i];
+    if (/^[MLml]$/.test(tk)) {
+      cmd = tk;
+      i += 1;
+      continue;
+    }
+    const nx = Number(tokens[i]);
+    const ny = Number(tokens[i + 1]);
+    if (Number.isNaN(nx) || Number.isNaN(ny)) break;
+    i += 2;
+    const tx = cmd === 'm' || cmd === 'l' ? cx + nx : nx;
+    const ty = cmd === 'm' || cmd === 'l' ? cy + ny : ny;
+    if (cmd === 'L' || cmd === 'l') {
+      const dx = tx - cx;
+      const dy = ty - cy;
+      const len = Math.hypot(dx, dy);
+      if (len >= 42) {
+        segs.push({
+          x1: cx,
+          y1: cy,
+          x2: tx,
+          y2: ty,
+          len,
+          ux: dx / len,
+          uy: dy / len,
+          angDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+        });
+      }
+    }
+    cx = tx;
+    cy = ty;
+    if (cmd === 'M') cmd = 'L';
+    if (cmd === 'm') cmd = 'l';
+  }
+  return segs;
+}
+
+/**
+ * Render animated/static current flow indicator dashes AND crisp, unobtrusive directional arrowheads
+ * along an SVG circuit path.
+ *
+ * - Never blocks components or corners: skips segments < 42px and keeps 22px end-margin on every segment.
+ * - Arrowheads always point in the true physical current direction even while paused!
+ * - When active === false, renders nothing (no fake motion!).
  */
 export function renderCurrentFlowPath(
   pathD,
   active,
   phase,
-  { showElectron = false, reverse = false, speedScale = 1 } = {}
+  { showElectron = false, reverse = false, speedScale = 1, showArrows = true } = {}
 ) {
   if (!active) return '';
   const dir = reverse ? 1 : -1;
   const speed = 28 * Math.max(0.6, speedScale);
   const offset = (phase * dir * speed) % 28;
-  const sw = Math.min(4.6, 2.7 + (speedScale - 1) * 0.75);
+  const sw = Math.min(4.2, 2.4 + (speedScale - 1) * 0.65);
+
   let out = `
-    <path d="${pathD}" fill="none" stroke="#059669" stroke-width="${sw.toFixed(1)}" stroke-dasharray="10 18" stroke-dashoffset="${offset.toFixed(1)}" stroke-linecap="round" opacity="0.94" />
+    <path d="${pathD}" fill="none" stroke="#059669" stroke-width="${sw.toFixed(1)}" stroke-dasharray="9 19" stroke-dashoffset="${offset.toFixed(1)}" stroke-linecap="round" opacity="0.82" />
   `;
+
+  if (showArrows) {
+    const segs = parseStraightSegments(pathD);
+    const stepPx = 92;
+    const marginPx = 22;
+    const travel = ((phase * speed) % stepPx + stepPx) % stepPx;
+    let arrowsSvg = '';
+
+    for (const s of segs) {
+      const usable = s.len - marginPx * 2;
+      if (usable < 12) continue;
+
+      // Conventional current arrows (sleek small emerald arrowheads with thin white halo for crisp readability without clutter)
+      const iAng = reverse ? s.angDeg + 180 : s.angDeg;
+      const count = Math.max(1, Math.min(4, Math.floor(usable / stepPx) + 1));
+      const spacing = usable / count;
+      const shift = reverse ? ((spacing - (travel % spacing)) % spacing) : (travel % spacing);
+
+      for (let k = 0; k < count; k++) {
+        const d = marginPx + ((k + 0.5) * spacing + shift) % usable;
+        const ax = s.x1 + s.ux * d;
+        const ay = s.y1 + s.uy * d;
+        arrowsSvg += `<polygon data-current-arrow="I" points="5.2,0 -3.4,-3.6 -1.6,0 -3.4,3.6" fill="#059669" stroke="#ffffff" stroke-width="0.9" stroke-linejoin="round" opacity="0.95" transform="translate(${ax.toFixed(1)},${ay.toFixed(1)}) rotate(${iAng.toFixed(1)})" />`;
+      }
+
+      // Optional electron flow arrows (opposite direction, offset by half spacing so they never overlap I arrows!)
+      if (showElectron) {
+        const eAng = reverse ? s.angDeg : s.angDeg + 180;
+        const eShift = reverse ? (travel % spacing) : ((spacing - (travel % spacing)) % spacing);
+        for (let k = 0; k < count; k++) {
+          const d = marginPx + ((k + 0.15) * spacing + eShift) % usable;
+          const ax = s.x1 + s.ux * d;
+          const ay = s.y1 + s.uy * d;
+          arrowsSvg += `<polygon data-current-arrow="e" points="4.5,0 -3.0,-3.0 -1.4,0 -3.0,3.0" fill="#d97706" stroke="#ffffff" stroke-width="0.8" stroke-linejoin="round" opacity="0.92" transform="translate(${ax.toFixed(1)},${ay.toFixed(1)}) rotate(${eAng.toFixed(1)})" />`;
+        }
+      }
+    }
+
+    if (arrowsSvg) {
+      out += `<g class="current-flow-arrows" pointer-events="none">${arrowsSvg}</g>`;
+    }
+  }
+
   if (showElectron) {
     const eOffset = (-phase * dir * speed) % 24;
     out += `
-      <path d="${pathD}" fill="none" stroke="#d97706" stroke-width="2.6" stroke-dasharray="4 20" stroke-dashoffset="${eOffset.toFixed(1)}" stroke-linecap="round" opacity="0.95" />
+      <path d="${pathD}" fill="none" stroke="#d97706" stroke-width="2.2" stroke-dasharray="4 20" stroke-dashoffset="${eOffset.toFixed(1)}" stroke-linecap="round" opacity="0.88" />
     `;
   }
   return out;

@@ -141,7 +141,7 @@ export function createInitialState() {
           railCells: 2,
           railCurrentPolarity: -1, // -1: back->front (-y), +1: front->back (+y)
           railFieldMode: 'up', // 'up' (bottom N, top S -> B↑) | 'down' (top N, bottom S -> B↓) | 'parallel' (I ∥ B)
-          railHands: [{ id: 'hr-1', x: 776, y: 300 }],
+          railHands: [{ id: 'hr-1', x: 768, y: 292, rx: 0, ry: 0, rz: 0, autoAlign: true }],
           // 2-3B DC Motor
           motorSwitchClosed: false,
           motorCells: 2,
@@ -391,7 +391,11 @@ export function createStore() {
         list.every((ex) => Math.hypot(cand.x - ex.x, cand.y - ex.y) > 85)
       );
       const slot = openSlot || pickBestSlot(list, candidates, (a, b) => Math.hypot(a.x - b.x, a.y - b.y));
-      list.push({ id: makeId(prefix), x: slot.x, y: slot.y });
+      const nextHand =
+        scope === '2-3-rail'
+          ? { id: makeId(prefix), x: slot.x, y: slot.y, rx: 0, ry: 0, rz: 0, autoAlign: true }
+          : { id: makeId(prefix), x: slot.x, y: slot.y };
+      list.push(nextHand);
       state.viewOpts.showRightHandAid = true;
       notify();
       return true;
