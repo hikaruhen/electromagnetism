@@ -129,12 +129,110 @@ function renderInductionSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
   const leftLbl = nOnLeft ? 'N' : 'S';
   const rightLbl = nOnLeft ? 'S' : 'N';
 
+  // 5 textbook-accurate purple magnetic field lines (1 central axial + 2 inner loops + 2 outer loops)
+  // Always emerge from N and enter S, and dynamically highlight vivid violet when threading through the coil bore!
+  const halfM = magLenPx / 2;
+  const coilMinX = coilSp.x - coilLenPx * 0.48;
+  const coilMaxX = coilSp.x + coilLenPx * 0.48;
+  const coilMinY = coilSp.y - coilRadPx + 5;
+  const coilMaxY = coilSp.y + coilRadPx - 5;
+
+  const evalCubic = (p0, p1, p2, p3, t) => {
+    const u = 1 - t;
+    return {
+      x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+      y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+    };
+  };
+
+  const arrowPoly = (ax, ay, angDeg, col, op) =>
+    `<polygon points="5.5,0 -3.5,-3.6 -1.5,0 -3.5,3.6" fill="${col}" opacity="${op}" transform="translate(${ax.toFixed(1)},${ay.toFixed(1)}) rotate(${angDeg.toFixed(1)})" />`;
+
+  // Define the 5 lines in local magnet coords (centered at magSp), N->S oriented:
+  // If nOnLeft: N is at -halfM, S is at +halfM -> outer arcs go LEFT (-halfM) -> TOP/BOTTOM -> RIGHT (+halfM)!
+  // If !nOnLeft: N is at +halfM, S is at -halfM -> outer arcs go RIGHT (+halfM) -> TOP/BOTTOM -> LEFT (-halfM)!
+  const nX = nOnLeft ? -halfM : halfM;
+  const sX = nOnLeft ? halfM : -halfM;
+  const nDir = nOnLeft ? -1 : 1; // outward direction from N pole
+
+  const loopSpecs = [
+    { id: 1, yEnd: -15, ctrlX: 112, ctrlY: -120 }, // Top Outer (enters bore after inner loops)
+    { id: 2, yEnd: -7,  ctrlX: 108, ctrlY: -54 },  // Top Inner (tighter near axis -> enters bore right after center line!)
+    { id: 4, yEnd: 7,   ctrlX: 108, ctrlY: 54 },   // Bottom Inner
+    { id: 5, yEnd: 15,  ctrlX: 112, ctrlY: 120 },  // Bottom Outer
+  ];
+
+  let linesThrough = 0;
+  let fiveLinesSvg = '';
+
+  // Line 3: Central Axial Field Line (passes straight out of N and straight into S along y = 0!)
+  {
+    const ext = 112;
+    const lStart = magSp.x - halfM - ext;
+    const lEnd = magSp.x + halfM + ext;
+    const centerInCoil =
+      magSp.y >= coilMinY && magSp.y <= coilMaxY && lEnd >= coilMinX && lStart <= coilMaxX;
+    if (centerInCoil) linesThrough += 1;
+    const col = centerInCoil ? '#7c3aed' : '#8b5cf6';
+    const sw = centerInCoil ? '2.4' : '1.7';
+    const op = centerInCoil ? '0.94' : '0.52';
+    const axDeg = nOnLeft ? 180 : 0; // Outside poles, axial B points LEFT when N is on left, RIGHT when N is on right!
+    fiveLinesSvg += `
+      <g data-induction-field-line="3" data-through-coil="${centerInCoil}">
+        <line x1="${(-halfM - ext).toFixed(1)}" y1="0" x2="${(-halfM).toFixed(1)}" y2="0" stroke="${col}" stroke-width="${sw}" opacity="${op}" />
+        <line x1="${halfM.toFixed(1)}" y1="0" x2="${(halfM + ext).toFixed(1)}" y2="0" stroke="${col}" stroke-width="${sw}" opacity="${op}" />
+        ${arrowPoly(-halfM - ext * 0.48, 0, axDeg, col, op)}
+        ${arrowPoly(halfM + ext * 0.48, 0, axDeg, col, op)}
+      </g>
+    `;
+  }
+
+  // Lines 1, 2, 4, 5: Upper & Lower Inner/Outer Dipole Loops (N -> S)
+  for (const sp of loopSpecs) {
+    const p0 = { x: nX, y: sp.yEnd };
+    const p1 = { x: nX + nDir * sp.ctrlX, y: sp.ctrlY };
+    const p2 = { x: sX - nDir * sp.ctrlX, y: sp.ctrlY };
+    const p3 = { x: sX, y: sp.yEnd };
+
+    // Sample curve to detect whether this field line actually threads through the coil bore!
+    let threadsCoil = false;
+    for (let k = 1; k <= 18; k++) {
+      const pt = evalCubic(p0, p1, p2, p3, k / 19);
+      const wx = magSp.x + pt.x;
+      const wy = magSp.y + pt.y;
+      if (wx >= coilMinX && wx <= coilMaxX && wy >= coilMinY && wy <= coilMaxY) {
+        threadsCoil = true;
+        break;
+      }
+    }
+    if (threadsCoil) linesThrough += 1;
+
+    const col = threadsCoil ? '#7c3aed' : '#8b5cf6';
+    const sw = threadsCoil ? '2.3' : '1.6';
+    const op = threadsCoil ? '0.92' : '0.46';
+    const pathD = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} C ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}, ${p3.x.toFixed(1)} ${p3.y.toFixed(1)}`;
+
+    // Place 3 crisp N->S arrowheads along each loop (emerging from N, mid-arch apex, entering S)
+    let arrows = '';
+    for (const t of [0.16, 0.5, 0.84]) {
+      const a = evalCubic(p0, p1, p2, p3, Math.max(0, t - 0.02));
+      const b = evalCubic(p0, p1, p2, p3, Math.min(1, t + 0.02));
+      const mid = evalCubic(p0, p1, p2, p3, t);
+      const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+      arrows += arrowPoly(mid.x, mid.y, ang, col, op);
+    }
+
+    fiveLinesSvg += `
+      <g data-induction-field-line="${sp.id}" data-through-coil="${threadsCoil}">
+        <path d="${pathD}" fill="none" stroke="${col}" stroke-width="${sw}" opacity="${op}" />
+        ${arrows}
+      </g>
+    `;
+  }
+
   const magFieldPreview = `
-    <g transform="translate(${magSp.x.toFixed(1)}, ${magSp.y.toFixed(1)})" opacity="0.45">
-      <path d="M ${-magLenPx / 2} -12 C ${-magLenPx / 2 - 55} -68, ${magLenPx / 2 + 55} -68, ${magLenPx / 2} -12" fill="none" stroke="#7c3aed" stroke-width="1.6" />
-      <path d="M ${-magLenPx / 2} 12 C ${-magLenPx / 2 - 55} 68, ${magLenPx / 2 + 55} 68, ${magLenPx / 2} 12" fill="none" stroke="#7c3aed" stroke-width="1.6" />
-      <line x1="${-magLenPx / 2 - 42}" y1="0" x2="${-magLenPx / 2 - 6}" y2="0" stroke="#7c3aed" stroke-width="1.8" />
-      <line x1="${magLenPx / 2 + 6}" y1="0" x2="${magLenPx / 2 + 42}" y2="0" stroke="#7c3aed" stroke-width="1.8" />
+    <g class="induction-field-lines" data-lines-through="${linesThrough}" transform="translate(${magSp.x.toFixed(1)}, ${magSp.y.toFixed(1)})" pointer-events="none">
+      ${fiveLinesSvg}
     </g>
   `;
 
@@ -212,13 +310,14 @@ function renderInductionSubMode({ state, lab, svgEl, canvasEl, hitLayer, popover
 
     <!-- Readout Card -->
     <g transform="translate(664, 18)">
-      <rect x="0" y="0" width="198" height="148" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+      <rect x="0" y="0" width="198" height="164" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
       <text x="12" y="23" font-size="13" font-weight="700" fill="#0f172a">電磁感應即時數據</text>
       <text x="12" y="45" font-size="11.5" fill="#475569">模式：${autoLabel}</text>
-      <text x="12" y="67" font-size="12" fill="#334155">相對速率 |v|：${ev.relSpeed.toFixed(1)}</text>
-      <text x="12" y="89" font-size="12" fill="#7c3aed">磁通量 Φ：${ev.flux.toFixed(1)}</text>
-      <text x="12" y="111" font-size="12" fill="#059669">感應電流：${ev.galvoCurrentMa >= 0 ? '+' : ''}${ev.galvoCurrentMa.toFixed(1)} mA</text>
-      <text x="12" y="133" font-size="11" fill="#64748b">開啟自動穿越可搭播放／慢速／單步</text>
+      <text x="12" y="66" font-size="12" fill="#334155">相對速率 |v|：${ev.relSpeed.toFixed(1)}</text>
+      <text x="12" y="87" font-size="12" font-weight="700" fill="#7c3aed">穿過磁力線：${linesThrough} / 5 條</text>
+      <text x="12" y="108" font-size="12" fill="#7c3aed">磁通量 Φ：${ev.flux.toFixed(1)}</text>
+      <text x="12" y="129" font-size="12" fill="#059669">感應電流：${ev.galvoCurrentMa >= 0 ? '+' : ''}${ev.galvoCurrentMa.toFixed(1)} mA</text>
+      <text x="12" y="150" font-size="11" fill="#64748b">開啟自動穿越可搭播放／慢速／單步</text>
     </g>
 
     <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳磁棒或線圈感應電流；左上可一鍵開啟「自動穿越往返（靠近→通過→出去→遠離→原路返回）」搭配慢速／單步觀察</text>

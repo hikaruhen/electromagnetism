@@ -16,6 +16,7 @@ const ORIGIN = { x: 440, y: 230 };
 const SCALE = 44;
 
 let rotatingMagnetId = null;
+let draggingMagnetId = null;
 
 function applyPresetSetup(cfg, progress, setup) {
   cfg.magnetSetup = setup;
@@ -257,7 +258,9 @@ export const view21Magnet = {
       lab.progress.clipsHeld = res.progress.clipsHeld;
       return;
     }
-    const inter = stepMagnetInteractions(lab.config.magnets, lab.progress.magnetVelocities, dt);
+    const inter = stepMagnetInteractions(lab.config.magnets, lab.progress.magnetVelocities, dt, {
+      pinnedId: draggingMagnetId || rotatingMagnetId,
+    });
     lab.progress.lastInteractionMode = inter.mode;
   },
   tickVisualFx(state, dt) {
@@ -607,6 +610,7 @@ export const view21Magnet = {
         zIndex: 2,
         draggable: true,
         onDragStart: () => {
+          draggingMagnetId = mag.id;
           store.update((s) => {
             s.labs['2-1'].progress.magnetVelocities[mag.id] = { vx: 0, vy: 0, omega: 0 };
           });
@@ -623,7 +627,11 @@ export const view21Magnet = {
             s.labs['2-1'].progress.magnetVelocities[mag.id] = { vx: 0, vy: 0, omega: 0 };
           });
         },
+        onDragEnd: () => {
+          draggingMagnetId = null;
+        },
         onDragCancel: (snap) => {
+          draggingMagnetId = null;
           if (!snap) return;
           store.update((s) => {
             const targetMag = s.labs['2-1'].config.magnets.find((m) => m.id === mag.id);

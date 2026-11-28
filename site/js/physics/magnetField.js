@@ -356,37 +356,67 @@ export function stepMagnetization(config, progress, dt = 0.016) {
 }
 
 /**
- * Represent a magnet body as compact collision circles in world space so attracting magnets
- * snap cleanly pole-to-pole without penetrating or exploding.
+ * Represent a magnet body as exact 2D Oriented Bounding Boxes (OBBs) so rectangular bar magnets
+ * and U-magnets snap cleanly face-to-face without rolling off each other or overlapping.
  */
-function getMagnetCollisionCircles(mag) {
+function getMagnetOBBs(mag) {
   const halfLen = mag.halfLength ?? MC.DEFAULT_HALF_LENGTH;
-  const c = Math.cos(mag.angle || 0);
-  const s = Math.sin(mag.angle || 0);
-  const toWorld = (lx, ly) => ({
-    x: mag.x + lx * c - ly * s,
-    y: mag.y + lx * s + ly * c,
-    r: 0.44,
+  const ang = mag.angle || 0;
+  const c = Math.cos(ang);
+  const s = Math.sin(ang);
+  const ux = { x: c, y: s };
+  const uy = { x: -s, y: c };
+
+  const makeBox = (lx, ly, hx, hy) => ({
+    cx: mag.x + lx * c - ly * s,
+    cy: mag.y + lx * s + ly * c,
+    ux,
+    uy,
+    hx,
+    hy,
   });
 
   if (mag.type === 'u') {
     const armY = mag.armHalfSep ?? MC.U_ARM_HALF_SEP;
+    const thick = 0.34;
     return [
-      toWorld(-halfLen * 0.85, 0),
-      toWorld(-halfLen * 0.72, armY * 0.85),
-      toWorld(-halfLen * 0.72, -armY * 0.85),
-      toWorld(halfLen * 0.1, armY),
-      toWorld(halfLen * 0.1, -armY),
-      toWorld(halfLen * 0.72, armY),
-      toWorld(halfLen * 0.72, -armY),
+      makeBox(-halfLen + 0.25, 0, 0.34, armY + thick),     // back yoke
+      makeBox(-0.04, armY, halfLen * 0.96, thick),          // upper arm
+      makeBox(-0.04, -armY, halfLen * 0.96, thick),         // lower arm
     ];
   }
 
-  return [
-    toWorld(-halfLen * 0.74, 0),
-    toWorld(0, 0),
-    toWorld(halfLen * 0.74, 0),
-  ];
+  return [makeBox(0, 0, halfLen, 0.43)];
+}
+
+/**
+ * Exact 2D SAT (Separating Axis Theorem) overlap test between two OBBs.
+ * Returns null if separated, or { nx, ny, pen } pushing box B away from box A.
+ */
+function testOBBOverlap(A, B) {
+  const dx = B.cx - A.cx;
+  const dy = B.cy - A.cy;
+  const axes = [A.ux, A.uy, B.ux, B.uy];
+  let minPen = Infinity;
+  let bestAxis = null;
+
+  for (const ax of axes) {
+    const projDist = Math.abs(dx * ax.x + dy * ax.y);
+    const rA =
+      A.hx * Math.abs(A.ux.x * ax.x + A.ux.y * ax.y) +
+      A.hy * Math.abs(A.uy.x * ax.x + A.uy.y * ax.y);
+    const rB =
+      B.hx * Math.abs(B.ux.x * ax.x + B.ux.y * ax.y) +
+      B.hy * Math.abs(B.uy.x * ax.x + B.uy.y * ax.y);
+    const pen = rA + rB - projDist;
+    if (pen <= 0) return null;
+    if (pen < minPen) {
+      minPen = pen;
+      const sign = dx * ax.x + dy * ax.y >= 0 ? 1 : -1;
+      bestAxis = { x: ax.x * sign, y: ax.y * sign };
+    }
+  }
+  return bestAxis ? { nx: bestAxis.x, ny: bestAxis.y, pen: minPen } : null;
 }
 
 /**
@@ -394,19 +424,20 @@ function getMagnetCollisionCircles(mag) {
  *
  * Physics rules:
  *   - Unlike poles (N-S, S-N) attract; like poles (N-N, S-S) repel.
- *   - Finite interaction cutoff (MC.INTERACT_RANGE) with smooth window so distant magnets stay still.
- *   - Exact Newton's 3rd Law (equal and opposite pole forces) + dipole alignment torque + damping.
- *   - Solid body collision separation prevents magnets from overlapping when snapped together.
+ *   - Pair-level smooth cutoff window based on minimum pole distance (preserves exact dipole balance;
+ *     distant magnets stay completely still, with zero monopole artifacts).
+ *   - Realistic rotational inertia + tabletop sliding & static friction + exact 2D OBB SAT collision
+ *     so attracting bar magnets snap cleanly flat face-to-face without wobbling, rolling, or jittering.
  */
-export function stepMagnetInteractions(magnets, velocities = {}, dt = 0.016) {
+export function stepMagnetInteractions(magnets, velocities = {}, dt = 0.016, { pinnedId = null } = {}) {
   if (!magnets || magnets.length < 2) {
     return { interacting: false, mode: 'idle', pairs: [] };
   }
 
-  const subSteps = 2;
-  const h = Math.min(0.025, Math.max(0.002, dt / subSteps));
-  const soft2 = 0.58 * 0.58;
-  const range = MC.INTERACT_RANGE;
+  const subSteps = 3;
+  const h = Math.min(0.02, Math.max(0.002, dt / subSteps));
+  const soft2 = 0.68 * 0.68;
+  const range = MC.INTERACT_RANGE + 0.6; // smooth active window up to 6.4 world units
   let lastPairs = [];
   let anyAttract = false;
   let anyRepel = false;
@@ -429,69 +460,101 @@ export function stepMagnetInteractions(magnets, velocities = {}, dt = 0.016) {
         const pListA = polesList[i];
         const pListB = polesList[j];
 
+        // Compute minimum pole-to-pole distance so ALL 4 pole pairs share one smooth dipole-preserving cutoff!
+        let minPoleDist = Infinity;
+        for (const pA of pListA) {
+          for (const pB of pListB) {
+            const d = Math.hypot(pA.x - pB.x, pA.y - pB.y);
+            if (d < minPoleDist) minPoleDist = d;
+          }
+        }
+        if (minPoleDist >= range) continue;
+
+        const frac = minPoleDist / range;
+        const pairWeight = (1 - frac * frac) * (1 - frac * 0.35);
+
         let pairFxOnA = 0;
         let pairFyOnA = 0;
-        let activePair = false;
+        let pairTauA = 0;
+        let pairTauB = 0;
 
         for (const pA of pListA) {
           for (const pB of pListB) {
             const rx = pA.x - pB.x;
             const ry = pA.y - pB.y;
             const d = Math.hypot(rx, ry);
-            if (d >= range) continue;
-            activePair = true;
-
-            const w = 1 - (d / range) ** 2;
             const r2 = d * d + soft2;
-            const fCoeff = (MC.INTERACT_FORCE_K * pA.q * pB.q * w) / (r2 * Math.sqrt(r2));
-            const fx = fCoeff * rx;
-            const fy = fCoeff * ry;
-
-            forces[i].fx += fx;
-            forces[i].fy += fy;
-            forces[j].fx -= fx;
-            forces[j].fy -= fy;
+            const rawCoeff = (MC.INTERACT_FORCE_K * 2.4 * pA.q * pB.q * pairWeight) / (r2 * Math.sqrt(r2));
+            // Cap peak pole force to prevent violent slamming & numerical jitter at close contact
+            const maxForce = 12.0;
+            const fMag = Math.abs(rawCoeff * d);
+            const scale = fMag > maxForce ? maxForce / fMag : 1;
+            const fx = rawCoeff * rx * scale;
+            const fy = rawCoeff * ry * scale;
 
             pairFxOnA += fx;
             pairFyOnA += fy;
 
-            // Torque around each magnet's center of mass
-            const tauScale = MC.INTERACT_TORQUE_K / MC.INTERACT_FORCE_K;
-            forces[i].tau += ((pA.x - mA.x) * fy - (pA.y - mA.y) * fx) * tauScale;
-            forces[j].tau += ((pB.x - mB.x) * -fy - (pB.y - mB.y) * -fx) * tauScale;
+            pairTauA += (pA.x - mA.x) * fy - (pA.y - mA.y) * fx;
+            pairTauB += (pB.x - mB.x) * -fy - (pB.y - mB.y) * -fx;
           }
         }
 
-        if (activePair) {
-          const dxC = mB.x - mA.x;
-          const dyC = mB.y - mA.y;
-          const radialDot = pairFxOnA * dxC + pairFyOnA * dyC;
-          const pairType = radialDot > 0.03 ? 'attract' : radialDot < -0.03 ? 'repel' : 'align';
-          if (pairType === 'attract') anyAttract = true;
-          if (pairType === 'repel') anyRepel = true;
-          stepPairs.push({ aId: mA.id, bId: mB.id, type: pairType });
-        }
+        forces[i].fx += pairFxOnA;
+        forces[i].fy += pairFyOnA;
+        forces[j].fx -= pairFxOnA;
+        forces[j].fy -= pairFyOnA;
+
+        // Divide by realistic rotational inertia (bar ~2.8, heavy U-magnet ~4.4) for smooth natural turning!
+        const inertiaA = mA.type === 'u' ? 4.4 : 2.8;
+        const inertiaB = mB.type === 'u' ? 4.4 : 2.8;
+        forces[i].tau += pairTauA / inertiaA;
+        forces[j].tau += pairTauB / inertiaB;
+
+        const dxC = mB.x - mA.x;
+        const dyC = mB.y - mA.y;
+        const radialDot = pairFxOnA * dxC + pairFyOnA * dyC;
+        const pairType = radialDot > 0.04 ? 'attract' : radialDot < -0.04 ? 'repel' : 'align';
+        if (pairType === 'attract') anyAttract = true;
+        if (pairType === 'repel') anyRepel = true;
+        stepPairs.push({ aId: mA.id, bId: mB.id, type: pairType });
       }
     }
     lastPairs = stepPairs;
 
-    // Integrate damped rigid-body motion
-    const linDecay = Math.exp(-MC.LINEAR_DAMPING * h);
-    const angDecay = Math.exp(-MC.ANGULAR_DAMPING * h);
+    // Integrate damped rigid-body motion with realistic tabletop friction
+    const linDecay = Math.exp(-3.4 * h);
+    const angDecay = Math.exp(-5.4 * h);
+    const staticLinF = 0.08;
+    const staticTau = 0.06;
+
     for (let i = 0; i < magnets.length; i++) {
       const m = magnets[i];
       const v = velocities[m.id];
+      if (m.id === pinnedId) {
+        v.vx = 0;
+        v.vy = 0;
+        v.omega = 0;
+        continue;
+      }
       const f = forces[i];
+      const mass = m.type === 'u' ? 1.45 : 1.0;
 
-      v.vx = clamp((v.vx + f.fx * h) * linDecay, -MC.MAX_LINEAR_SPEED, MC.MAX_LINEAR_SPEED);
-      v.vy = clamp((v.vy + f.fy * h) * linDecay, -MC.MAX_LINEAR_SPEED, MC.MAX_LINEAR_SPEED);
-      v.omega = clamp((v.omega + f.tau * h) * angDecay, -MC.MAX_ANGULAR_SPEED, MC.MAX_ANGULAR_SPEED);
+      // Tabletop static threshold prevents slow drift/creep from tiny residual forces
+      const fMag = Math.hypot(f.fx, f.fy);
+      const effFx = fMag < staticLinF && Math.hypot(v.vx, v.vy) < 0.04 ? 0 : f.fx / mass;
+      const effFy = fMag < staticLinF && Math.hypot(v.vx, v.vy) < 0.04 ? 0 : f.fy / mass;
+      const effTau = Math.abs(f.tau) < staticTau && Math.abs(v.omega) < 0.04 ? 0 : f.tau;
 
-      if (Math.hypot(f.fx, f.fy) < 0.02 && Math.hypot(v.vx, v.vy) < 0.015) {
+      v.vx = clamp((v.vx + effFx * h) * linDecay, -4.8, 4.8);
+      v.vy = clamp((v.vy + effFy * h) * linDecay, -4.8, 4.8);
+      v.omega = clamp((v.omega + effTau * h) * angDecay, -2.8, 2.8);
+
+      if (fMag < 0.05 && Math.hypot(v.vx, v.vy) < 0.025) {
         v.vx = 0;
         v.vy = 0;
       }
-      if (Math.abs(f.tau) < 0.02 && Math.abs(v.omega) < 0.015) {
+      if (Math.abs(f.tau) < 0.05 && Math.abs(v.omega) < 0.025) {
         v.omega = 0;
       }
 
@@ -500,42 +563,58 @@ export function stepMagnetInteractions(magnets, velocities = {}, dt = 0.016) {
       m.angle += v.omega * h;
     }
 
-    // Solid non-overlapping collision separation across magnet pairs
-    for (let iter = 0; iter < 2; iter++) {
+    // Exact 2D OBB SAT solid collision separation + contact friction (snaps flat face-to-face with zero wobble!)
+    for (let iter = 0; iter < 3; iter++) {
       for (let i = 0; i < magnets.length; i++) {
         for (let j = i + 1; j < magnets.length; j++) {
           const mA = magnets[i];
           const mB = magnets[j];
-          const cA = getMagnetCollisionCircles(mA);
-          const cB = getMagnetCollisionCircles(mB);
-          for (const a of cA) {
-            for (const b of cB) {
-              const dx = b.x - a.x;
-              const dy = b.y - a.y;
-              const dist = Math.hypot(dx, dy);
-              const minD = a.r + b.r;
-              if (dist < minD) {
-                const nx = dist > 1e-6 ? dx / dist : 1;
-                const ny = dist > 1e-6 ? dy / dist : 0;
-                const pen = minD - dist;
-                mA.x -= nx * pen * 0.5;
-                mA.y -= ny * pen * 0.5;
-                mB.x += nx * pen * 0.5;
-                mB.y += ny * pen * 0.5;
+          const boxesA = getMagnetOBBs(mA);
+          const boxesB = getMagnetOBBs(mB);
 
-                // Dampen closing velocity along collision normal
-                const vA = velocities[mA.id];
-                const vB = velocities[mB.id];
-                const relVn = (vB.vx - vA.vx) * nx + (vB.vy - vA.vy) * ny;
-                if (relVn < 0) {
-                  vA.vx += nx * relVn * 0.5;
-                  vA.vy += ny * relVn * 0.5;
-                  vB.vx -= nx * relVn * 0.5;
-                  vB.vy -= ny * relVn * 0.5;
-                }
+          let worst = null;
+          for (const bA of boxesA) {
+            for (const bB of boxesB) {
+              const hit = testOBBOverlap(bA, bB);
+              if (hit && (!worst || hit.pen > worst.pen)) {
+                worst = hit;
               }
             }
           }
+          if (!worst) continue;
+
+          const pinA = mA.id === pinnedId;
+          const pinB = mB.id === pinnedId;
+          const wA = pinA ? 0 : pinB ? 1 : 0.5;
+          const wB = pinB ? 0 : pinA ? 1 : 0.5;
+
+          mA.x -= worst.nx * worst.pen * wA;
+          mA.y -= worst.ny * worst.pen * wA;
+          mB.x += worst.nx * worst.pen * wB;
+          mB.y += worst.ny * worst.pen * wB;
+
+          const vA = velocities[mA.id];
+          const vB = velocities[mB.id];
+          const relVx = vB.vx - vA.vx;
+          const relVy = vB.vy - vA.vy;
+          const relVn = relVx * worst.nx + relVy * worst.ny;
+          if (relVn < 0) {
+            // Inelastic magnetic click: cancel closing normal velocity cleanly
+            vA.vx += worst.nx * relVn * wA;
+            vA.vy += worst.ny * relVn * wA;
+            vB.vx -= worst.nx * relVn * wB;
+            vB.vy -= worst.ny * relVn * wB;
+          }
+          // Contact tangential & angular friction stops magnets from sliding/jittering once clicked together!
+          const tx = -worst.ny;
+          const ty = worst.nx;
+          const relVt = relVx * tx + relVy * ty;
+          vA.vx += tx * relVt * 0.28 * wA;
+          vA.vy += ty * relVt * 0.28 * wA;
+          vB.vx -= tx * relVt * 0.28 * wB;
+          vB.vy -= ty * relVt * 0.28 * wB;
+          vA.omega *= 0.82;
+          vB.omega *= 0.82;
         }
       }
     }
