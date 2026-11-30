@@ -1,4 +1,5 @@
 import { COMPASS_DYNAMICS, createNeedleState } from '../physics/compassDynamics.js';
+import { createCutMagnet } from '../physics/magnetCut.js';
 
 /**
  * Central application state store.
@@ -60,6 +61,12 @@ export function createInitialState() {
           magnetY: 4.2,
           bottomPole: 'N',
           material: 'iron', // 'iron' | 'steel' | 'rubber'
+          // Cut-magnet submode ('bar' | 'disc' | 'horseshoe')
+          cutShape: 'bar',
+          cutLineX: 0,
+          cutLineY: 0,
+          cutAngleDeg: 90, // 90° vertical cut, 0° horizontal cut, 45° diagonal, any 0..180°
+          cutShowDomains: true,
         },
         progress: {
           magnetization: 0,
@@ -73,6 +80,8 @@ export function createInitialState() {
           clipSwayTime: 0,
           magnetVelocities: {},
           lastInteractionMode: 'idle',
+          cutPieces: createCutMagnet('bar'),
+          cutCount: 0,
         },
       },
       '2-2': {
@@ -141,7 +150,7 @@ export function createInitialState() {
           railCells: 2,
           railCurrentPolarity: -1, // -1: back->front (-y), +1: front->back (+y)
           railFieldMode: 'up', // 'up' (bottom N, top S -> B↑) | 'down' (top N, bottom S -> B↓) | 'parallel' (I ∥ B)
-          railHands: [{ id: 'hr-1', x: 768, y: 292, rx: 0, ry: 0, rz: 0, autoAlign: true }],
+          railHands: [{ id: 'hr-1', x: 752, y: 294, rx: 0, ry: 0, rz: 0, scale: 1.5, autoAlign: true }],
           // 2-3B DC Motor
           motorSwitchClosed: false,
           motorCells: 2,
@@ -393,7 +402,7 @@ export function createStore() {
       const slot = openSlot || pickBestSlot(list, candidates, (a, b) => Math.hypot(a.x - b.x, a.y - b.y));
       const nextHand =
         scope === '2-3-rail'
-          ? { id: makeId(prefix), x: slot.x, y: slot.y, rx: 0, ry: 0, rz: 0, autoAlign: true }
+          ? { id: makeId(prefix), x: slot.x, y: slot.y, rx: 0, ry: 0, rz: 0, scale: 1.5, autoAlign: true }
           : { id: makeId(prefix), x: slot.x, y: slot.y };
       list.push(nextHand);
       state.viewOpts.showRightHandAid = true;

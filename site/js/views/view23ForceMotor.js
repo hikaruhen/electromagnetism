@@ -205,6 +205,7 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
           rx: h.rx || 0,
           ry: h.ry || 0,
           rz: h.rz || 0,
+          scale: h.scale ?? 1.5,
           autoAlign: h.autoAlign !== false,
           active: evalRes.currentMag > 0,
           opacity: state.viewOpts.rightHandOpacity,
@@ -450,14 +451,15 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
         return { rx: curHand.rx || 0, ry: curHand.ry || 0, rz: curHand.rz || 0 };
       };
 
+      const curScale = rendered.scale || h.scale || 1.5;
       targets.push(
         createRightHandHitTarget({
           id: baseId,
-          label: `3D 右手開掌 ${idx + 1}（拖曳移動位置；點擊調整 X／Y／Z 三軸旋轉或自動對齊）`,
+          label: `3D 右手開掌 ${idx + 1}（拖曳移動位置；點擊調整大小、X／Y／Z 三軸旋轉或自動對齊）`,
           pos: h,
-          boxSize: { w: 94, h: 118 },
+          boxSize: { w: Math.round(74 * curScale), h: Math.round(96 * curScale) },
           snapPos: { x: rodMidX, y: rodMidY },
-          dockPos: { x: 768, y: 292 },
+          dockPos: { x: 752, y: 294 },
           setPos: (s, p) => {
             const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
             if (target) { target.x = p.x; target.y = p.y; }
@@ -468,6 +470,13 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
             const curCfg = st.labs['2-3'].config;
             const curH = curCfg.railHands.find((x) => x.id === h.id) || h;
             const ang = getCurrentAngles(curCfg, curH);
+            const hScale = Number((curH.scale ?? 1.5).toFixed(1));
+            const setScale = (val) => {
+              store.update((s) => {
+                const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
+                if (target) target.scale = clamp(Number(val), 0.8, 2.2);
+              });
+            };
             const setAxis = (axis, val) => {
               store.update((s) => {
                 const target = s.labs['2-3'].config.railHands.find((x) => x.id === h.id);
@@ -487,6 +496,17 @@ function renderRailSubMode({ state, lab, svgEl, hitLayer, popover, store }) {
               setAxis(axis, cur[axis] + delta);
             };
             return [
+              {
+                label: '模型大小（預設 1.5×，可自由縮放）',
+                sliders: [
+                  { id: 'scale', label: '縮放倍率', min: 0.8, max: 2.2, step: 0.1, value: hScale, unit: '×', onInput: (v) => setScale(v) },
+                ],
+                options: [
+                  { text: '1.0×', active: Math.abs(hScale - 1.0) < 0.06, onClick: () => setScale(1.0) },
+                  { text: '1.5× 預設', active: Math.abs(hScale - 1.5) < 0.06, onClick: () => setScale(1.5) },
+                  { text: '2.0×', active: Math.abs(hScale - 2.0) < 0.06, onClick: () => setScale(2.0) },
+                ],
+              },
               {
                 label: '3D 自由旋轉（X／Y／Z 三軸）',
                 sliders: [
