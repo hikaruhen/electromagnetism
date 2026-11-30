@@ -3,6 +3,9 @@ import {
   analyzeCutPiece,
   applyCutLine,
   createCutMagnet,
+  createDiscLayers,
+  cutDiscLayersHorizontal,
+  getDiscSideColumns,
 } from '../physics/magnetCut.js';
 import {
   evaluateMagnetField,
@@ -249,7 +252,7 @@ export const view21Magnet = {
       return [
         { color: '#dc2626', text: 'N 極（磁化流出端）' },
         { color: '#2563eb', text: 'S 極（磁化流入端）' },
-        { color: '#e11d48', text: '✂ 任意角度切線' },
+        { color: '#e11d48', text: '✂ 橫切／縱切線（整條可拖曳）' },
       ];
     }
     return [
@@ -1115,19 +1118,31 @@ function renderMagnetizeSubMode({ lab, svgEl, hitLayer, popover, store }) {
 }
 
 /**
- * 2-1C Cut Magnet Sub-Mode: Bar, Disc, and Horseshoe magnets cut at ANY angle (0°..180°) with multi-cut!
+ * 2-1C Cut Magnet Sub-Mode:
+ * - Bar, Disc (axial top-N / bottom-S with synced Top View & Side View), and Horseshoe magnets
+ * - Simplified strictly to Horizontal (橫切 ─) & Vertical (縱切 │) cuts
+ * - Full-length 52px-wide zIndex:9 cut-line drag strip so moving the cut line NEVER misses!
  */
-function renderCutSubMode({ lab, svgEl, hitLayer, popover, store }) {
+function renderCutSubMode({ lab, svgEl, hitLayer, store }) {
   const cfg = lab.config;
   const prog = lab.progress;
-  const cutOrigin = { x: 376, y: 244 };
+  const cutOrigin = { x: 368, y: 256 };
   const cutScale = 48;
 
+  const shape = cfg.cutShape || 'bar';
+  const cutDir = cfg.cutDir || 'vert'; // 'vert' | 'horiz'
+  const isVert = cutDir === 'vert';
+  const isDisc = shape === 'disc';
+  const isDiscSide = isDisc && cfg.cutDiscView === 'side';
+  const topFace = cfg.cutDiscTopFace || 'N';
+
   if (!prog.cutPieces || !prog.cutPieces.length) {
-    prog.cutPieces = createCutMagnet(cfg.cutShape || 'bar');
+    prog.cutPieces = createCutMagnet(shape);
+  }
+  if (!prog.cutDiscLayers || !prog.cutDiscLayers.length) {
+    prog.cutDiscLayers = createDiscLayers();
   }
 
-  const analyzed = prog.cutPieces.map((p) => analyzeCutPiece(p)).filter(Boolean);
   const toSvgPt = (wx, wy, ox = 0, oy = 0) => worldToSvg(wx + ox, wy + oy, cutOrigin, cutScale);
   const polyToPath = (poly, ox, oy) =>
     poly
@@ -1137,94 +1152,323 @@ function renderCutSubMode({ lab, svgEl, hitLayer, popover, store }) {
       })
       .join(' ') + ' Z';
 
-  // Render all cut magnet fragments (each cleanly split into BLUE S-half & RED N-half!)
   let piecesSvg = '';
-  const pieceHitInfos = [];
+  const pieceTargets = [];
+  let displayPieceCount = prog.cutPieces.length;
+  let extraViewNote = '';
 
-  for (const a of analyzed) {
-    const ox = a.offsetX;
-    const oy = a.offsetY;
-    // Two-pass seamless solid rendering: Pass 1 draws crisp outer border; Pass 2 fills seamless S/N halves with zero internal cell lines!
-    const borderSvg = [...a.sPolys, ...a.nPolys]
-      .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#0f172a" stroke="#0f172a" stroke-width="3.2" stroke-linejoin="round" />`)
-      .join('');
-    const sSvg = a.sPolys
-      .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#2563eb" stroke="#2563eb" stroke-width="0.8" stroke-linejoin="round" />`)
-      .join('');
-    const nSvg = a.nPolys
-      .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#dc2626" stroke="#dc2626" stroke-width="0.8" stroke-linejoin="round" />`)
-      .join('');
-
-    // Subtle internal magnetic domain micro-arrows showing WHY new poles always appear on cut faces!
-    let domSvg = '';
-    if (cfg.cutShowDomains) {
-      for (const d of a.domains) {
-        const sp = toSvgPt(d.x, d.y, ox, oy);
-        const degSvg = -(Math.atan2(d.my, d.mx) * 180) / Math.PI;
-        domSvg += `
-          <g transform="translate(${sp.x.toFixed(1)},${sp.y.toFixed(1)}) rotate(${degSvg.toFixed(1)})" opacity="0.62">
-            <line x1="-8" y1="0" x2="5" y2="0" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
-            <polygon points="9,0 3,-3.2 3,3.2" fill="#fef08a" />
-          </g>
-        `;
-      }
+  if (isDiscSide) {
+    // =====================================================
+    // DISC SIDE VIEW (側面觀察：上 N 紅、下 S 藍，支援橫切剖薄層 & 縱切分左右!)
+    // =====================================================
+    const cols = getDiscSideColumns(prog.cutPieces);
+    const layers = prog.cutDiscLayers;
+    displayPieceCount = cols.length * layers.length;
+    const anyFrontBack = cols.some((c) => c.frontBackCount > 1);
+    if (anyFrontBack) {
+      extraViewNote = `（俯視另已前後切分，共 ${prog.cutPieces.length * layers.length} 塊）`;
     }
 
-    const nSp = toSvgPt(a.nPos.x, a.nPos.y, ox, oy);
-    const sSp = toSvgPt(a.sPos.x, a.sPos.y, ox, oy);
-    const lblSize = a.area < 1.2 ? 12.5 : a.area < 2.5 ? 14.5 : 17;
+    for (const col of cols) {
+      for (const lay of layers) {
+        const wyBot = lay.z0 + (lay.offsetY || 0);
+        const wyTop = lay.z1 + (lay.offsetY || 0);
+        const wyMid = (wyBot + wyTop) * 0.5;
 
-    piecesSvg += `
-      <g class="cut-magnet-piece" data-piece-id="${a.id}" data-has-both-poles="${a.hasBothPoles}" filter="url(#soft-shadow)">
-        ${borderSvg}
-        ${sSvg}
-        ${nSvg}
-        ${domSvg}
-        <circle cx="${sSp.x.toFixed(1)}" cy="${sSp.y.toFixed(1)}" r="${(lblSize * 0.72).toFixed(1)}" fill="rgba(30,58,138,0.58)" />
-        <text x="${sSp.x.toFixed(1)}" y="${(sSp.y + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">S</text>
-        <circle cx="${nSp.x.toFixed(1)}" cy="${nSp.y.toFixed(1)}" r="${(lblSize * 0.72).toFixed(1)}" fill="rgba(153,27,27,0.58)" />
-        <text x="${nSp.x.toFixed(1)}" y="${(nSp.y + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">N</text>
-      </g>
-    `;
+        const tl = toSvgPt(col.minX, wyTop);
+        const br = toSvgPt(col.maxX, wyBot);
+        const midY = toSvgPt(col.cx, wyMid).y;
+        const wPx = Math.max(12, br.x - tl.x);
+        const hPx = Math.max(14, br.y - tl.y);
+        const halfH = hPx * 0.5;
+        const lblSize = halfH < 18 ? 11.5 : halfH < 28 ? 13.5 : 16;
 
-    const cSp = toSvgPt(a.centroid.x, a.centroid.y, ox, oy);
-    const boxR = clamp(Math.sqrt(a.area) * cutScale * 0.55, 24, 58);
-    pieceHitInfos.push({ id: a.id, cx: cSp.x, cy: cSp.y, r: boxR, ox, oy });
+        // Subtle upward micro-domain arrows (S -> N) inside each side-view block
+        let domSvg = '';
+        if (cfg.cutShowDomains && hPx >= 24) {
+          const nArr = Math.max(1, Math.min(4, Math.round(wPx / 46)));
+          for (let k = 0; k < nArr; k++) {
+            const ax = tl.x + ((k + 0.5) / nArr) * wPx;
+            const ay = midY;
+            const aHalf = Math.min(13, hPx * 0.3);
+            domSvg += `
+              <g opacity="0.68">
+                <line x1="${ax.toFixed(1)}" y1="${(ay + aHalf).toFixed(1)}" x2="${ax.toFixed(1)}" y2="${(ay - aHalf + 4).toFixed(1)}" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
+                <polygon points="${ax.toFixed(1)},${(ay - aHalf - 2).toFixed(1)} ${(ax - 3.4).toFixed(1)},${(ay - aHalf + 4.5).toFixed(1)} ${(ax + 3.4).toFixed(1)},${(ay - aHalf + 4.5).toFixed(1)}" fill="#fef08a" />
+              </g>
+            `;
+          }
+        }
+
+        const fbBadge =
+          col.frontBackCount > 1
+            ? `<text x="${(tl.x + wPx / 2).toFixed(1)}" y="${(tl.y - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#475569">前後 ${col.frontBackCount} 塊</text>`
+            : '';
+
+        piecesSvg += `
+          <g class="cut-magnet-piece cut-disc-side-piece" data-piece-id="${col.id}-${lay.id}" data-has-both-poles="true" filter="url(#soft-shadow)">
+            <!-- Top N half (red) + Bottom S half (blue) -->
+            <rect x="${tl.x.toFixed(1)}" y="${tl.y.toFixed(1)}" width="${wPx.toFixed(1)}" height="${halfH.toFixed(1)}" rx="3" fill="#dc2626" />
+            <rect x="${tl.x.toFixed(1)}" y="${midY.toFixed(1)}" width="${wPx.toFixed(1)}" height="${halfH.toFixed(1)}" rx="3" fill="#2563eb" />
+            <line x1="${tl.x.toFixed(1)}" y1="${midY.toFixed(1)}" x2="${(tl.x + wPx).toFixed(1)}" y2="${midY.toFixed(1)}" stroke="rgba(255,255,255,0.65)" stroke-width="1.2" />
+            <rect x="${tl.x.toFixed(1)}" y="${tl.y.toFixed(1)}" width="${wPx.toFixed(1)}" height="${hPx.toFixed(1)}" rx="4" fill="none" stroke="#0f172a" stroke-width="2" />
+            ${domSvg}
+            <text x="${(tl.x + wPx / 2).toFixed(1)}" y="${(tl.y + halfH * 0.5 + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">N</text>
+            <text x="${(tl.x + wPx / 2).toFixed(1)}" y="${(midY + halfH * 0.5 + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">S</text>
+            ${fbBadge}
+          </g>
+        `;
+
+        pieceTargets.push({
+          id: `c21-side-${col.id}-${lay.id}`,
+          label: '餅形側面碎片（可左右／上下拖曳拉開觀察）',
+          svgRect: { x: tl.x, y: tl.y, width: Math.max(44, wPx), height: Math.max(44, hPx) },
+          zIndex: 4,
+          draggable: true,
+          onDragStart: () => ({
+            layerOffY: lay.offsetY || 0,
+            pieceOffs: col.pieceIds.map((pid) => {
+              const p = prog.cutPieces.find((x) => x.id === pid);
+              return { pid, ox: p ? p.offsetX || 0 : 0 };
+            }),
+          }),
+          onDragMove: (svgPt, startSvg, snap) => {
+            const dxW = (svgPt.x - startSvg.x) / cutScale;
+            const dyW = -(svgPt.y - startSvg.y) / cutScale;
+            store.update((s) => {
+              const l = s.labs['2-1'].progress.cutDiscLayers.find((x) => x.id === lay.id);
+              if (l) l.offsetY = clamp(snap.layerOffY + dyW, -2.5, 2.5);
+              for (const po of snap.pieceOffs) {
+                const p = s.labs['2-1'].progress.cutPieces.find((x) => x.id === po.pid);
+                if (p) p.offsetX = clamp(po.ox + dxW, -5.5, 5.5);
+              }
+            });
+          },
+          onDragCancel: (snap) => {
+            if (!snap) return;
+            store.update((s) => {
+              const l = s.labs['2-1'].progress.cutDiscLayers.find((x) => x.id === lay.id);
+              if (l) l.offsetY = snap.layerOffY;
+              for (const po of snap.pieceOffs) {
+                const p = s.labs['2-1'].progress.cutPieces.find((x) => x.id === po.pid);
+                if (p) p.offsetX = po.ox;
+              }
+            });
+          },
+        });
+      }
+    }
+  } else if (isDisc) {
+    // =====================================================
+    // DISC TOP VIEW (俯視圓面：整面為 N 紅，或翻面為 S 藍；若側面已橫剖多層則顯示疊層厚度與層數!)
+    // =====================================================
+    const analyzed = prog.cutPieces.map((p) => analyzeCutPiece(p)).filter(Boolean);
+    const layerCount = prog.cutDiscLayers.length;
+    displayPieceCount = analyzed.length * layerCount;
+    const isNFront = topFace === 'N';
+    const faceFill = isNFront ? '#dc2626' : '#2563eb';
+    const backRimFill = isNFront ? '#2563eb' : '#dc2626';
+    const frontTxt = isNFront ? 'N' : 'S';
+    const backTxt = isNFront ? 'S' : 'N';
+    if (layerCount > 1) {
+      extraViewNote = `（側面已橫剖為上下 ${layerCount} 層）`;
+    }
+
+    for (const a of analyzed) {
+      const ox = a.offsetX;
+      const oy = a.offsetY;
+      const allPolys = [...a.sPolys, ...a.nPolys];
+
+      // Subtle 3D stacked bottom rim(s) showing the opposite-pole back face & multiple axial layers!
+      let stackRimSvg = '';
+      const rimLayers = Math.min(4, layerCount);
+      for (let k = rimLayers; k >= 1; k--) {
+        const dyPx = k * 5.5;
+        stackRimSvg += `<g transform="translate(0, ${dyPx.toFixed(1)})">${allPolys
+          .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="${backRimFill}" stroke="#0f172a" stroke-width="2" stroke-linejoin="round" opacity="${k === 1 ? '0.92' : '0.68'}" />`)
+          .join('')}</g>`;
+      }
+
+      const borderSvg = allPolys
+        .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#0f172a" stroke="#0f172a" stroke-width="3.2" stroke-linejoin="round" />`)
+        .join('');
+      const faceSvg = allPolys
+        .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="${faceFill}" stroke="${faceFill}" stroke-width="0.9" stroke-linejoin="round" />`)
+        .join('');
+
+      // Micro-domain ⊙ (N facing viewer) / ⊗ (S facing viewer) symbols inside the disc face
+      let domSvg = '';
+      if (cfg.cutShowDomains) {
+        for (const d of a.domains) {
+          const sp = toSvgPt(d.x, d.y, ox, oy);
+          domSvg += isNFront
+            ? `<g opacity="0.58"><circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="5.5" fill="none" stroke="#ffffff" stroke-width="1.4" /><circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="2" fill="#fef08a" /></g>`
+            : `<g opacity="0.58"><circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="5.5" fill="none" stroke="#ffffff" stroke-width="1.4" /><line x1="${(sp.x - 3).toFixed(1)}" y1="${(sp.y - 3).toFixed(1)}" x2="${(sp.x + 3).toFixed(1)}" y2="${(sp.y + 3).toFixed(1)}" stroke="#fef08a" stroke-width="1.4" /><line x1="${(sp.x - 3).toFixed(1)}" y1="${(sp.y + 3).toFixed(1)}" x2="${(sp.x + 3).toFixed(1)}" y2="${(sp.y - 3).toFixed(1)}" stroke="#fef08a" stroke-width="1.4" /></g>`;
+        }
+      }
+
+      const cSp = toSvgPt(a.centroid.x, a.centroid.y, ox, oy);
+      const lblSize = a.area < 2.2 ? 15 : 20;
+      const subLbl = layerCount > 1 ? `正面${frontTxt}・${layerCount}層` : `背面為 ${backTxt}`;
+
+      piecesSvg += `
+        <g class="cut-magnet-piece cut-disc-top-piece" data-piece-id="${a.id}" data-has-both-poles="true" data-top-face="${frontTxt}" filter="url(#soft-shadow)">
+          ${stackRimSvg}
+          ${borderSvg}
+          ${faceSvg}
+          ${domSvg}
+          <circle cx="${cSp.x.toFixed(1)}" cy="${(cSp.y - 5).toFixed(1)}" r="${(lblSize * 0.78).toFixed(1)}" fill="rgba(15,23,42,0.34)" />
+          <text x="${cSp.x.toFixed(1)}" y="${(cSp.y - 5 + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">${frontTxt}</text>
+          <text x="${cSp.x.toFixed(1)}" y="${(cSp.y + lblSize * 0.95).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff7ed">${subLbl}</text>
+        </g>
+      `;
+
+      const boxR = clamp(Math.sqrt(a.area) * cutScale * 0.52, 24, 58);
+      pieceTargets.push({
+        id: `c21-piece-${a.id}`,
+        label: '餅形磁鐵碎片（可拖曳拉開觀察）',
+        svgRect: { x: cSp.x - boxR, y: cSp.y - boxR, width: Math.max(46, boxR * 2), height: Math.max(46, boxR * 2) },
+        zIndex: 4,
+        draggable: true,
+        onDragStart: () => ({ ox, oy }),
+        onDragMove: (svgPt, startSvg, snap) => {
+          const wNow = svgToWorld(svgPt.x, svgPt.y, cutOrigin, cutScale);
+          const wStart = svgToWorld(startSvg.x, startSvg.y, cutOrigin, cutScale);
+          store.update((s) => {
+            const target = s.labs['2-1'].progress.cutPieces.find((x) => x.id === a.id);
+            if (!target) return;
+            target.offsetX = clamp(snap.ox + (wNow.x - wStart.x), -5.6, 5.6);
+            target.offsetY = clamp(snap.oy + (wNow.y - wStart.y), -3.0, 3.0);
+          });
+        },
+        onDragCancel: (snap) => {
+          if (!snap) return;
+          store.update((s) => {
+            const target = s.labs['2-1'].progress.cutPieces.find((x) => x.id === a.id);
+            if (target) { target.offsetX = snap.ox; target.offsetY = snap.oy; }
+          });
+        },
+      });
+    }
+  } else {
+    // =====================================================
+    // BAR & HORSESHOE MAGNETS (seamless solid red N / blue S halves)
+    // =====================================================
+    const analyzed = prog.cutPieces.map((p) => analyzeCutPiece(p)).filter(Boolean);
+    displayPieceCount = analyzed.length;
+
+    for (const a of analyzed) {
+      const ox = a.offsetX;
+      const oy = a.offsetY;
+      const borderSvg = [...a.sPolys, ...a.nPolys]
+        .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#0f172a" stroke="#0f172a" stroke-width="3.2" stroke-linejoin="round" />`)
+        .join('');
+      const sSvg = a.sPolys
+        .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#2563eb" stroke="#2563eb" stroke-width="0.8" stroke-linejoin="round" />`)
+        .join('');
+      const nSvg = a.nPolys
+        .map((poly) => `<path d="${polyToPath(poly, ox, oy)}" fill="#dc2626" stroke="#dc2626" stroke-width="0.8" stroke-linejoin="round" />`)
+        .join('');
+
+      let domSvg = '';
+      if (cfg.cutShowDomains) {
+        for (const d of a.domains) {
+          const sp = toSvgPt(d.x, d.y, ox, oy);
+          const degSvg = -(Math.atan2(d.my, d.mx) * 180) / Math.PI;
+          domSvg += `
+            <g transform="translate(${sp.x.toFixed(1)},${sp.y.toFixed(1)}) rotate(${degSvg.toFixed(1)})" opacity="0.62">
+              <line x1="-8" y1="0" x2="5" y2="0" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
+              <polygon points="9,0 3,-3.2 3,3.2" fill="#fef08a" />
+            </g>
+          `;
+        }
+      }
+
+      const nSp = toSvgPt(a.nPos.x, a.nPos.y, ox, oy);
+      const sSp = toSvgPt(a.sPos.x, a.sPos.y, ox, oy);
+      const lblSize = a.area < 1.2 ? 12.5 : a.area < 2.5 ? 14.5 : 17;
+
+      piecesSvg += `
+        <g class="cut-magnet-piece" data-piece-id="${a.id}" data-has-both-poles="${a.hasBothPoles}" filter="url(#soft-shadow)">
+          ${borderSvg}
+          ${sSvg}
+          ${nSvg}
+          ${domSvg}
+          <circle cx="${sSp.x.toFixed(1)}" cy="${sSp.y.toFixed(1)}" r="${(lblSize * 0.72).toFixed(1)}" fill="rgba(30,58,138,0.58)" />
+          <text x="${sSp.x.toFixed(1)}" y="${(sSp.y + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">S</text>
+          <circle cx="${nSp.x.toFixed(1)}" cy="${nSp.y.toFixed(1)}" r="${(lblSize * 0.72).toFixed(1)}" fill="rgba(153,27,27,0.58)" />
+          <text x="${nSp.x.toFixed(1)}" y="${(nSp.y + lblSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${lblSize}" font-weight="800" fill="#ffffff">N</text>
+        </g>
+      `;
+
+      const cSp = toSvgPt(a.centroid.x, a.centroid.y, ox, oy);
+      const boxR = clamp(Math.sqrt(a.area) * cutScale * 0.55, 24, 58);
+      pieceTargets.push({
+        id: `c21-piece-${a.id}`,
+        label: '磁鐵碎片（可自由拖曳拉開觀察新磁極）',
+        svgRect: { x: cSp.x - boxR, y: cSp.y - boxR, width: Math.max(46, boxR * 2), height: Math.max(46, boxR * 2) },
+        zIndex: 4,
+        draggable: true,
+        onDragStart: () => ({ ox, oy }),
+        onDragMove: (svgPt, startSvg, snap) => {
+          const wNow = svgToWorld(svgPt.x, svgPt.y, cutOrigin, cutScale);
+          const wStart = svgToWorld(startSvg.x, startSvg.y, cutOrigin, cutScale);
+          store.update((s) => {
+            const target = s.labs['2-1'].progress.cutPieces.find((x) => x.id === a.id);
+            if (!target) return;
+            target.offsetX = clamp(snap.ox + (wNow.x - wStart.x), -5.6, 5.6);
+            target.offsetY = clamp(snap.oy + (wNow.y - wStart.y), -3.0, 3.0);
+          });
+        },
+        onDragCancel: (snap) => {
+          if (!snap) return;
+          store.update((s) => {
+            const target = s.labs['2-1'].progress.cutPieces.find((x) => x.id === a.id);
+            if (target) { target.offsetX = snap.ox; target.offsetY = snap.oy; }
+          });
+        },
+      });
+    }
   }
 
-  // Interactive rotatable & draggable cut line
-  const angleRad = ((cfg.cutAngleDeg ?? 90) * Math.PI) / 180;
-  const lineSp = toSvgPt(cfg.cutLineX || 0, cfg.cutLineY || 0);
-  const cutHalfPx = 152;
-  const tx = Math.cos(angleRad);
-  const ty = -Math.sin(angleRad); // SVG y-down
-  const lx1 = lineSp.x - tx * cutHalfPx;
-  const ly1 = lineSp.y - ty * cutHalfPx;
-  const lx2 = lineSp.x + tx * cutHalfPx;
-  const ly2 = lineSp.y + ty * cutHalfPx;
+  // =====================================================
+  // FULL-LENGTH DRAGGABLE CUT LINE (Horizontal ─ or Vertical │)
+  // Entire 310px line is a wide 52px zIndex:9 grab strip — 100% reliable to drag anywhere!
+  // =====================================================
+  const lineSp = toSvgPt(isVert ? (cfg.cutLineX || 0) : 0, isVert ? 0 : (cfg.cutLineY || 0));
+  const halfSpan = 152;
+  const lx1 = isVert ? lineSp.x : cutOrigin.x - halfSpan;
+  const ly1 = isVert ? 108 : lineSp.y;
+  const lx2 = isVert ? lineSp.x : 602;
+  const ly2 = isVert ? 404 : lineSp.y;
+  const cutStripRect = isVert
+    ? { x: lineSp.x - 26, y: ly1, width: 52, height: ly2 - ly1 }
+    : { x: lx1, y: lineSp.y - 26, width: lx2 - lx1, height: 52 };
 
+  const cutPillX = isVert ? lineSp.x : 556;
+  const cutPillY = isVert ? ly1 + 14 : lineSp.y;
   const cutLineSvg = `
-    <g class="cut-guide-line" data-cut-angle="${cfg.cutAngleDeg}">
-      <line x1="${lx1.toFixed(1)}" y1="${ly1.toFixed(1)}" x2="${lx2.toFixed(1)}" y2="${ly2.toFixed(1)}" stroke="#e11d48" stroke-width="2.6" stroke-dasharray="8 6" opacity="0.88" />
-      <!-- Center drag handle to shift cut line position -->
-      <circle cx="${lineSp.x.toFixed(1)}" cy="${lineSp.y.toFixed(1)}" r="12" fill="#ffffff" stroke="#e11d48" stroke-width="2" filter="url(#soft-shadow)" />
-      <text x="${lineSp.x.toFixed(1)}" y="${(lineSp.y + 4).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="800" fill="#be123c">✣</text>
-      <!-- Outer rotation knob to rotate cut line to ANY angle 0..180° -->
-      <circle cx="${lx2.toFixed(1)}" cy="${ly2.toFixed(1)}" r="15" fill="#fff1f2" stroke="#e11d48" stroke-width="2" filter="url(#soft-shadow)" />
-      <text x="${lx2.toFixed(1)}" y="${(ly2 + 4.5).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="800" fill="#be123c">✂</text>
+    <g class="cut-guide-line" data-cut-dir="${cutDir}">
+      <!-- Subtle soft glow band highlighting the full draggable grab strip -->
+      <line x1="${lx1.toFixed(1)}" y1="${ly1.toFixed(1)}" x2="${lx2.toFixed(1)}" y2="${ly2.toFixed(1)}" stroke="#fda4af" stroke-width="14" stroke-linecap="round" opacity="0.22" />
+      <line x1="${lx1.toFixed(1)}" y1="${ly1.toFixed(1)}" x2="${lx2.toFixed(1)}" y2="${ly2.toFixed(1)}" stroke="#e11d48" stroke-width="2.8" stroke-dasharray="9 6" opacity="0.92" />
+      <g transform="translate(${cutPillX.toFixed(1)}, ${cutPillY.toFixed(1)})" filter="url(#soft-shadow)">
+        <rect x="-46" y="-13" width="92" height="26" rx="13" fill="#fff1f2" stroke="#e11d48" stroke-width="1.8" />
+        <text x="0" y="4" text-anchor="middle" font-size="11" font-weight="800" fill="#be123c">${isVert ? '↔ 拖曳切線' : '↕ 拖曳切線'}</text>
+      </g>
     </g>
   `;
 
   // Top-left Shape Switcher Pills
   const shapes = [
-    { id: 'bar', label: '條狀磁鐵', x: 18, w: 96 },
-    { id: 'disc', label: '餅形磁鐵', x: 120, w: 96 },
-    { id: 'horseshoe', label: '馬蹄形磁鐵', x: 222, w: 108 },
+    { id: 'bar', label: '條狀磁鐵', x: 18, w: 92 },
+    { id: 'disc', label: '餅形磁鐵', x: 116, w: 92 },
+    { id: 'horseshoe', label: '馬蹄形磁鐵', x: 214, w: 104 },
   ];
   const pillY = 14;
   const shapePillsSvg = shapes
     .map((sh) => {
-      const act = (cfg.cutShape || 'bar') === sh.id;
+      const act = shape === sh.id;
       return `
         <g filter="url(#soft-shadow)">
           <rect x="${sh.x}" y="${pillY}" width="${sh.w}" height="38" rx="10" fill="${act ? '#eff6ff' : '#ffffff'}" stroke="${act ? '#2563eb' : '#cbd5e1'}" stroke-width="${act ? 2 : 1.4}" />
@@ -1234,52 +1478,93 @@ function renderCutSubMode({ lab, svgEl, hitLayer, popover, store }) {
     })
     .join('');
 
-  // Top-right Cut Actions: [✂ 切開！] [切角 90° ▾] [↺ 還原]
-  const doCutX = 530;
-  const angleBtnX = 636;
-  const resetCutX = 766;
+  // Top-right Simplified Actions: [橫切 ─] [縱切 │] [✂ 切開！] [↺ 還原]
+  const horizX = 446;
+  const vertX = 532;
+  const doCutX = 620;
+  const resetCutX = 724;
   const actionPillsSvg = `
     <g filter="url(#soft-shadow)">
-      <rect x="${doCutX}" y="${pillY}" width="98" height="38" rx="10" fill="#e11d48" stroke="#be123c" stroke-width="1.6" />
-      <text x="${doCutX + 49}" y="${pillY + 24}" text-anchor="middle" font-size="13" font-weight="800" fill="#ffffff">✂ 切開！</text>
+      <rect x="${horizX}" y="${pillY}" width="80" height="38" rx="10" fill="${!isVert ? '#fff1f2' : '#ffffff'}" stroke="${!isVert ? '#e11d48' : '#cbd5e1'}" stroke-width="${!isVert ? 2 : 1.4}" />
+      <text x="${horizX + 40}" y="${pillY + 24}" text-anchor="middle" font-size="12.5" font-weight="700" fill="${!isVert ? '#be123c' : '#334155'}">橫切 ─</text>
 
-      <rect x="${angleBtnX}" y="${pillY}" width="122" height="38" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" />
-      <text x="${angleBtnX + 61}" y="${pillY + 24}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">切角 ${cfg.cutAngleDeg}° ▾</text>
+      <rect x="${vertX}" y="${pillY}" width="80" height="38" rx="10" fill="${isVert ? '#fff1f2' : '#ffffff'}" stroke="${isVert ? '#e11d48' : '#cbd5e1'}" stroke-width="${isVert ? 2 : 1.4}" />
+      <text x="${vertX + 40}" y="${pillY + 24}" text-anchor="middle" font-size="12.5" font-weight="700" fill="${isVert ? '#be123c' : '#334155'}">縱切 │</text>
 
-      <rect x="${resetCutX}" y="${pillY}" width="96" height="38" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
-      <text x="${resetCutX + 48}" y="${pillY + 24}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#334155">↺ 還原</text>
+      <rect x="${doCutX}" y="${pillY}" width="96" height="38" rx="10" fill="#e11d48" stroke="#be123c" stroke-width="1.6" />
+      <text x="${doCutX + 48}" y="${pillY + 24}" text-anchor="middle" font-size="13" font-weight="800" fill="#ffffff">✂ 切開！</text>
+
+      <rect x="${resetCutX}" y="${pillY}" width="84" height="38" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
+      <text x="${resetCutX + 42}" y="${pillY + 24}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#334155">↺ 還原</text>
     </g>
   `;
 
-  const shapeTitle =
-    cfg.cutShape === 'disc' ? '餅形磁鐵（平面雙極）' : cfg.cutShape === 'horseshoe' ? '馬蹄形磁鐵（彎曲磁化）' : '條狀磁鐵（軸向磁化）';
+  // Disc-only Second Row Controls (left side below shape pills): [俯視（圓面）] [側面觀察（厚度）] + [翻面看 S/N]
+  let discControlsSvg = '';
+  const discSubY = 62;
+  if (isDisc) {
+    discControlsSvg = `
+      <g filter="url(#soft-shadow)">
+        <rect x="18" y="${discSubY}" width="106" height="36" rx="9" fill="${!isDiscSide ? '#eef2ff' : '#ffffff'}" stroke="${!isDiscSide ? '#4f46e5' : '#cbd5e1'}" stroke-width="${!isDiscSide ? 2 : 1.4}" />
+        <text x="71" y="${discSubY + 22.5}" text-anchor="middle" font-size="12" font-weight="700" fill="${!isDiscSide ? '#4338ca' : '#334155'}">俯視（圓面）</text>
+
+        <rect x="130" y="${discSubY}" width="118" height="36" rx="9" fill="${isDiscSide ? '#eef2ff' : '#ffffff'}" stroke="${isDiscSide ? '#4f46e5' : '#cbd5e1'}" stroke-width="${isDiscSide ? 2 : 1.4}" />
+        <text x="189" y="${discSubY + 22.5}" text-anchor="middle" font-size="12" font-weight="700" fill="${isDiscSide ? '#4338ca' : '#334155'}">側面觀察（厚度）</text>
+
+        ${!isDiscSide ? `
+          <rect x="254" y="${discSubY}" width="100" height="36" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.4" />
+          <text x="304" y="${discSubY + 22.5}" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">翻面看 ${topFace === 'N' ? 'S 面' : 'N 面'}</text>
+        ` : ''}
+      </g>
+    `;
+  }
+
+  // Domain toggle pill right below readout card
+  const domBtnX = 650;
+  const domBtnY = 266;
+  const domToggleSvg = `
+    <g filter="url(#soft-shadow)">
+      <rect x="${domBtnX}" y="${domBtnY}" width="212" height="38" rx="10" fill="${cfg.cutShowDomains ? '#f0fdf4' : '#ffffff'}" stroke="${cfg.cutShowDomains ? '#10b981' : '#cbd5e1'}" stroke-width="1.5" />
+      <text x="${domBtnX + 106}" y="${domBtnY + 24}" text-anchor="middle" font-size="12.5" font-weight="700" fill="${cfg.cutShowDomains ? '#047857' : '#475569'}">
+        ${cfg.cutShowDomains ? '內部磁疇箭頭：開' : '內部磁疇箭頭：關'}
+      </text>
+    </g>
+  `;
+
+  const shapeTitle = isDisc
+    ? `餅形磁鐵（${isDiscSide ? '側面：上 N 下 S' : `俯視：正面 ${topFace}`}）`
+    : shape === 'horseshoe'
+      ? '馬蹄形磁鐵（彎曲磁化）'
+      : '條狀磁鐵（左 S 右 N）';
 
   svgEl.innerHTML = `
     ${svgDefs()}
     ${shapePillsSvg}
     ${actionPillsSvg}
+    ${discControlsSvg}
     ${piecesSvg}
     ${cutLineSvg}
 
     <!-- Readout Card -->
     <g transform="translate(650, 74)">
-      <rect x="0" y="0" width="212" height="172" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+      <rect x="0" y="0" width="212" height="182" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
       <text x="12" y="23" font-size="13" font-weight="700" fill="#0f172a">切割磁極分布觀察</text>
-      <text x="12" y="45" font-size="11.5" fill="#475569">形狀：${shapeTitle}</text>
-      <text x="12" y="66" font-size="12" font-weight="700" fill="#e11d48">切線角度：${cfg.cutAngleDeg}°</text>
-      <text x="12" y="88" font-size="12" font-weight="700" fill="#0f172a">目前塊數：${analyzed.length} 塊（已切 ${prog.cutCount || 0} 刀）</text>
-      <text x="12" y="110" font-size="11.5" fill="#334155">每塊皆含完整 N 極與 S 極</text>
-      <text x="12" y="130" font-size="11" fill="#64748b">● 內部白箭頭＝微觀磁疇方向</text>
-      <text x="12" y="148" font-size="11" fill="#64748b">● 箭頭流出端為 N、流入端為 S</text>
-      <text x="12" y="164" font-size="10.5" fill="#94a3b8">最多可連續切割至 8 塊並拖開</text>
+      <text x="12" y="45" font-size="11.5" fill="#475569">${shapeTitle}</text>
+      <text x="12" y="67" font-size="12" font-weight="700" fill="#e11d48">目前模式：${isVert ? '縱切（左右切開）' : '橫切（上下切開）'}</text>
+      <text x="12" y="89" font-size="12" font-weight="700" fill="#0f172a">畫面塊數：${displayPieceCount} 塊（已切 ${prog.cutCount || 0} 刀）</text>
+      <text x="12" y="110" font-size="11" fill="#475569">${extraViewNote || '每塊皆同時保有完整 N、S 兩極'}</text>
+      <text x="12" y="132" font-size="11" fill="#64748b">● 餅形磁鐵上下兩大圓面為 N／S</text>
+      <text x="12" y="150" font-size="11" fill="#64748b">● 切側面可橫剖變薄或縱切分塊</text>
+      <text x="12" y="168" font-size="11" fill="#64748b">● 整條紅虛線皆可直接拖曳定位</text>
     </g>
 
-    <text x="16" y="446" font-size="11.5" fill="#64748b">拖曳紅色 ✂ 把手旋轉任意切角、拖曳 ✣ 移動切線，按「✂ 切開！」觀察每塊新產生的 N／S 磁極；切開後各塊皆可自由拖曳</text>
+    ${domToggleSvg}
+
+    <text x="16" y="446" font-size="11.5" fill="#64748b">選擇「橫切 ─／縱切 │」，直接拖曳紅色切線任意處定位後按「✂ 切開！」；切開後各碎片仍可自由拖曳拉開</text>
   `;
 
   const targets = [];
 
-  // Shape buttons
   for (const sh of shapes) {
     targets.push({
       id: `c21-shape-${sh.id}`,
@@ -1291,91 +1576,94 @@ function renderCutSubMode({ lab, svgEl, hitLayer, popover, store }) {
           s.labs['2-1'].config.cutShape = sh.id;
           s.labs['2-1'].config.cutLineX = 0;
           s.labs['2-1'].config.cutLineY = 0;
-          s.labs['2-1'].config.cutAngleDeg = sh.id === 'horseshoe' ? 0 : 90;
+          s.labs['2-1'].config.cutDir = sh.id === 'horseshoe' ? 'horiz' : 'vert';
+          s.labs['2-1'].config.cutDiscView = 'top';
+          s.labs['2-1'].config.cutDiscTopFace = 'N';
           s.labs['2-1'].progress.cutPieces = createCutMagnet(sh.id);
+          s.labs['2-1'].progress.cutDiscLayers = createDiscLayers();
           s.labs['2-1'].progress.cutCount = 0;
         });
       },
     });
   }
 
-  // Action pills
+  if (isDisc) {
+    targets.push(
+      {
+        id: 'c21-disc-top',
+        label: '切換至餅形磁鐵俯視（看圓面）',
+        svgRect: { x: 18, y: discSubY - 4, width: 106, height: 44 },
+        zIndex: 7,
+        onTap: () => store.update((s) => { s.labs['2-1'].config.cutDiscView = 'top'; }),
+      },
+      {
+        id: 'c21-disc-side',
+        label: '切換至餅形磁鐵側面觀察（看厚度與上下 N／S 極）',
+        svgRect: { x: 130, y: discSubY - 4, width: 118, height: 44 },
+        zIndex: 7,
+        onTap: () => store.update((s) => { s.labs['2-1'].config.cutDiscView = 'side'; }),
+      }
+    );
+    if (!isDiscSide) {
+      targets.push({
+        id: 'c21-disc-flip',
+        label: '翻轉餅形磁鐵觀看另一面磁極',
+        svgRect: { x: 254, y: discSubY - 4, width: 100, height: 44 },
+        zIndex: 7,
+        onTap: () => store.update((s) => { s.labs['2-1'].config.cutDiscTopFace = s.labs['2-1'].config.cutDiscTopFace === 'N' ? 'S' : 'N'; }),
+      });
+    }
+  }
+
   targets.push(
+    {
+      id: 'c21-dir-horiz',
+      label: '切換為橫切（上下切開）',
+      svgRect: { x: horizX, y: pillY - 2, width: 80, height: 44 },
+      zIndex: 7,
+      onTap: () => store.update((s) => { s.labs['2-1'].config.cutDir = 'horiz'; s.labs['2-1'].config.cutLineY = 0; }),
+    },
+    {
+      id: 'c21-dir-vert',
+      label: '切換為縱切（左右切開）',
+      svgRect: { x: vertX, y: pillY - 2, width: 80, height: 44 },
+      zIndex: 7,
+      onTap: () => store.update((s) => { s.labs['2-1'].config.cutDir = 'vert'; s.labs['2-1'].config.cutLineX = 0; }),
+    },
     {
       id: 'c21-do-cut',
       label: '沿紅色切線切開磁鐵',
-      svgRect: { x: doCutX, y: pillY - 2, width: 98, height: 44 },
+      svgRect: { x: doCutX, y: pillY - 2, width: 96, height: 44 },
       zIndex: 7,
       onTap: () => {
         store.update((s) => {
           const c = s.labs['2-1'].config;
           const p = s.labs['2-1'].progress;
-          const res = applyCutLine(p.cutPieces, {
-            lineX: c.cutLineX || 0,
-            lineY: c.cutLineY || 0,
-            angleRad: ((c.cutAngleDeg ?? 90) * Math.PI) / 180,
-          });
-          if (res.didCut) {
-            p.cutPieces = res.pieces;
-            p.cutCount = (p.cutCount || 0) + 1;
+          if (c.cutShape === 'disc' && c.cutDiscView === 'side' && c.cutDir === 'horiz') {
+            const res = cutDiscLayersHorizontal(p.cutDiscLayers, c.cutLineY || 0);
+            if (res.didCut) {
+              p.cutDiscLayers = res.layers;
+              p.cutCount = (p.cutCount || 0) + 1;
+            }
+          } else {
+            const vert = (c.cutDir || 'vert') === 'vert';
+            const res = applyCutLine(p.cutPieces, {
+              lineX: vert ? (c.cutLineX || 0) : 0,
+              lineY: vert ? 0 : (c.cutLineY || 0),
+              angleRad: vert ? Math.PI / 2 : 0,
+            });
+            if (res.didCut) {
+              p.cutPieces = res.pieces;
+              p.cutCount = (p.cutCount || 0) + 1;
+            }
           }
         });
       },
     },
     {
-      id: 'c21-cut-angle',
-      label: '設定切線角度與內部磁疇顯示',
-      svgRect: { x: angleBtnX, y: pillY - 2, width: 122, height: 44 },
-      zIndex: 7,
-      onTap: (el) => {
-        const buildSpec = () => {
-          const c = store.getState().labs['2-1'].config;
-          return {
-            id: 'pop-c21-angle',
-            title: '切線角度與磁疇設定',
-            rebuild: buildSpec,
-            groups: [
-              {
-                label: '連續切割角度（0°～180°）',
-                sliders: [
-                  {
-                    id: 'cut-angle',
-                    label: '切線角度',
-                    min: 0,
-                    max: 180,
-                    step: 5,
-                    value: c.cutAngleDeg ?? 90,
-                    unit: '°',
-                    onInput: (v) => store.update((s) => { s.labs['2-1'].config.cutAngleDeg = Math.round(v); }),
-                  },
-                ],
-                options: [
-                  { text: '0° 橫切', active: c.cutAngleDeg === 0, onClick: () => store.update((s) => { s.labs['2-1'].config.cutAngleDeg = 0; }) },
-                  { text: '45° 斜切', active: c.cutAngleDeg === 45, onClick: () => store.update((s) => { s.labs['2-1'].config.cutAngleDeg = 45; }) },
-                  { text: '90° 縱切', active: c.cutAngleDeg === 90, onClick: () => store.update((s) => { s.labs['2-1'].config.cutAngleDeg = 90; }) },
-                  { text: '135° 反斜', active: c.cutAngleDeg === 135, onClick: () => store.update((s) => { s.labs['2-1'].config.cutAngleDeg = 135; }) },
-                ],
-              },
-              {
-                label: '微觀磁疇提示',
-                options: [
-                  {
-                    text: c.cutShowDomains ? '內部磁疇箭頭：開' : '內部磁疇箭頭：關',
-                    active: c.cutShowDomains,
-                    onClick: () => store.update((s) => { s.labs['2-1'].config.cutShowDomains = !s.labs['2-1'].config.cutShowDomains; }),
-                  },
-                ],
-              },
-            ],
-          };
-        };
-        popover.open(el, buildSpec());
-      },
-    },
-    {
       id: 'c21-reset-cut',
       label: '還原為完整未切割磁鐵',
-      svgRect: { x: resetCutX, y: pillY - 2, width: 96, height: 44 },
+      svgRect: { x: resetCutX, y: pillY - 2, width: 84, height: 44 },
       zIndex: 7,
       onTap: () => {
         store.update((s) => {
@@ -1383,23 +1671,35 @@ function renderCutSubMode({ lab, svgEl, hitLayer, popover, store }) {
           s.labs['2-1'].config.cutLineX = 0;
           s.labs['2-1'].config.cutLineY = 0;
           s.labs['2-1'].progress.cutPieces = createCutMagnet(sh);
+          s.labs['2-1'].progress.cutDiscLayers = createDiscLayers();
           s.labs['2-1'].progress.cutCount = 0;
         });
       },
     },
     {
+      id: 'c21-toggle-domains',
+      label: '切換顯示內部微觀磁疇箭頭',
+      svgRect: { x: domBtnX, y: domBtnY - 3, width: 212, height: 44 },
+      zIndex: 7,
+      onTap: () => store.update((s) => { s.labs['2-1'].config.cutShowDomains = !s.labs['2-1'].config.cutShowDomains; }),
+    },
+    // Full-span wide cut-line drag target (zIndex: 9 -> ALWAYS wins over magnet fragments underneath!)
+    {
       id: 'c21-cut-move',
-      label: '拖曳移動切線位置',
-      svgRect: { x: lineSp.x - 22, y: lineSp.y - 22, width: 44, height: 44 },
-      zIndex: 8,
+      label: isVert ? '縱切線（左右拖曳整條紅線移動切割位置）' : '橫切線（上下拖曳整條紅線移動切割位置）',
+      svgRect: cutStripRect,
+      zIndex: 9,
       draggable: true,
       onDragStart: () => ({ x: cfg.cutLineX || 0, y: cfg.cutLineY || 0 }),
       onDragMove: (svgPt, startSvg, snap) => {
         const wNow = svgToWorld(svgPt.x, svgPt.y, cutOrigin, cutScale);
         const wStart = svgToWorld(startSvg.x, startSvg.y, cutOrigin, cutScale);
         store.update((s) => {
-          s.labs['2-1'].config.cutLineX = clamp(snap.x + (wNow.x - wStart.x), -4.5, 4.5);
-          s.labs['2-1'].config.cutLineY = clamp(snap.y + (wNow.y - wStart.y), -3.0, 3.0);
+          if ((s.labs['2-1'].config.cutDir || 'vert') === 'vert') {
+            s.labs['2-1'].config.cutLineX = clamp(snap.x + (wNow.x - wStart.x), -4.8, 4.8);
+          } else {
+            s.labs['2-1'].config.cutLineY = clamp(snap.y + (wNow.y - wStart.y), -2.5, 2.3);
+          }
         });
       },
       onDragCancel: (snap) => {
@@ -1409,63 +1709,27 @@ function renderCutSubMode({ lab, svgEl, hitLayer, popover, store }) {
           s.labs['2-1'].config.cutLineY = snap.y;
         });
       },
+      onKeyNudge: (dx, dy) => {
+        store.update((s) => {
+          if ((s.labs['2-1'].config.cutDir || 'vert') === 'vert') {
+            s.labs['2-1'].config.cutLineX = clamp((s.labs['2-1'].config.cutLineX || 0) + dx * 0.4, -4.8, 4.8);
+          } else {
+            s.labs['2-1'].config.cutLineY = clamp((s.labs['2-1'].config.cutLineY || 0) + dy * 0.4, -2.5, 2.3);
+          }
+        });
+      },
     },
-    {
-      id: 'c21-cut-rot',
-      label: '拖曳旋轉切線角度（0°～180° 任意角度）',
-      svgRect: { x: lx2 - 22, y: ly2 - 22, width: 44, height: 44 },
-      zIndex: 9,
-      draggable: true,
-      onDragStart: () => ({ deg: cfg.cutAngleDeg ?? 90 }),
-      onDragMove: (svgPt) => {
-        const raw = (Math.atan2(-(svgPt.y - lineSp.y), svgPt.x - lineSp.x) * 180) / Math.PI;
-        const deg = Math.round(((raw % 180) + 180) % 180);
-        store.update((s) => { s.labs['2-1'].config.cutAngleDeg = deg; });
-      },
-      onDragCancel: (snap) => {
-        if (!snap) return;
-        store.update((s) => { s.labs['2-1'].config.cutAngleDeg = snap.deg; });
-      },
-    }
+    ...pieceTargets
   );
-
-  // Make every magnet fragment freely draggable so students can pull cut pieces apart!
-  for (const pi of pieceHitInfos) {
-    targets.push({
-      id: `c21-piece-${pi.id}`,
-      label: '磁鐵碎片（可自由拖曳拉開觀察新磁極）',
-      svgRect: { x: pi.cx - pi.r, y: pi.cy - pi.r, width: Math.max(46, pi.r * 2), height: Math.max(46, pi.r * 2) },
-      zIndex: 4,
-      draggable: true,
-      onDragStart: () => ({ ox: pi.ox, oy: pi.oy }),
-      onDragMove: (svgPt, startSvg, snap) => {
-        const wNow = svgToWorld(svgPt.x, svgPt.y, cutOrigin, cutScale);
-        const wStart = svgToWorld(startSvg.x, startSvg.y, cutOrigin, cutScale);
-        store.update((s) => {
-          const target = s.labs['2-1'].progress.cutPieces.find((x) => x.id === pi.id);
-          if (!target) return;
-          target.offsetX = clamp(snap.ox + (wNow.x - wStart.x), -6.0, 6.0);
-          target.offsetY = clamp(snap.oy + (wNow.y - wStart.y), -3.2, 3.2);
-        });
-      },
-      onDragCancel: (snap) => {
-        if (!snap) return;
-        store.update((s) => {
-          const target = s.labs['2-1'].progress.cutPieces.find((x) => x.id === pi.id);
-          if (target) { target.offsetX = snap.ox; target.offsetY = snap.oy; }
-        });
-      },
-    });
-  }
 
   hitLayer.setTargets(targets);
 
   return {
-    badge: prog.cutCount > 0 ? `已切為 ${analyzed.length} 塊` : '切割準備中',
+    badge: prog.cutCount > 0 ? `已切為 ${displayPieceCount} 塊` : '切割準備中',
     status: STATUS.ACTIVE,
     text:
       prog.cutCount > 0
-        ? `${shapeTitle}沿 ${cfg.cutAngleDeg}° 切開為 ${analyzed.length} 塊：每塊皆立即保有完整 N、S 兩極（無磁單極）`
-        : `調整切角（目前 ${cfg.cutAngleDeg}°）後按「✂ 切開！」，觀察條狀、餅形、馬蹄形磁鐵切開後的磁極分布`,
+        ? `${shapeTitle}已完成切割（畫面 ${displayPieceCount} 塊）${extraViewNote}：每塊皆立即保有完整 N、S 兩極`
+        : `拖曳整條紅色${isVert ? '縱切線' : '橫切線'}調整位置後按「✂ 切開！」；餅形磁鐵可切換俯視與側面觀察`,
   };
 }

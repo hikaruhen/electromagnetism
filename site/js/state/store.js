@@ -1,5 +1,5 @@
 import { COMPASS_DYNAMICS, createNeedleState } from '../physics/compassDynamics.js';
-import { createCutMagnet } from '../physics/magnetCut.js';
+import { createCutMagnet, createDiscLayers } from '../physics/magnetCut.js';
 
 /**
  * Central application state store.
@@ -61,11 +61,13 @@ export function createInitialState() {
           magnetY: 4.2,
           bottomPole: 'N',
           material: 'iron', // 'iron' | 'steel' | 'rubber'
-          // Cut-magnet submode ('bar' | 'disc' | 'horseshoe')
+          // Cut-magnet submode ('bar' | 'disc' | 'horseshoe'), simplified to Horizontal / Vertical cuts
           cutShape: 'bar',
+          cutDir: 'vert', // 'vert' (縱切 │) | 'horiz' (橫切 ─)
           cutLineX: 0,
           cutLineY: 0,
-          cutAngleDeg: 90, // 90° vertical cut, 0° horizontal cut, 45° diagonal, any 0..180°
+          cutDiscView: 'top', // 'top' (俯視圓面) | 'side' (側面觀察厚度)
+          cutDiscTopFace: 'N', // 'N' (看紅N面) | 'S' (翻面看藍S面)
           cutShowDomains: true,
         },
         progress: {
@@ -81,6 +83,7 @@ export function createInitialState() {
           magnetVelocities: {},
           lastInteractionMode: 'idle',
           cutPieces: createCutMagnet('bar'),
+          cutDiscLayers: createDiscLayers(),
           cutCount: 0,
         },
       },

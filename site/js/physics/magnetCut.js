@@ -440,3 +440,92 @@ export function applyCutLine(pieces, { lineX = 0, lineY = 0, angleRad = Math.PI 
 
   return { pieces: nextPieces, didCut, newCount: nextPieces.length };
 }
+
+let layerSeq = 1;
+
+/**
+ * Create initial axial thickness layer for a cylindrical disc magnet (top = N, bottom = S).
+ * World vertical thickness spans z in [-0.76, +0.76].
+ */
+export function createDiscLayers() {
+  layerSeq = 1;
+  return [{ id: `layer-${layerSeq++}`, z0: -0.76, z1: 0.76, offsetY: 0 }];
+}
+
+/**
+ * Slice axial disc layers horizontally at world Y = lineY (in Side View).
+ * Each resulting thinner disc layer immediately retains N on its top half and S on its bottom half!
+ */
+export function cutDiscLayersHorizontal(layers, lineY, { separateGap = 0.28, maxLayers = 4 } = {}) {
+  if (!layers || !layers.length) return { layers: [], didCut: false };
+  const next = [];
+  let didCut = false;
+
+  for (const lay of layers) {
+    const wy0 = lay.z0 + (lay.offsetY || 0);
+    const wy1 = lay.z1 + (lay.offsetY || 0);
+    const minThick = 0.22;
+    if (next.length < maxLayers && lineY > wy0 + minThick && lineY < wy1 - minThick) {
+      didCut = true;
+      const localCut = lineY - (lay.offsetY || 0);
+      next.push({
+        id: `layer-${layerSeq++}`,
+        z0: lay.z0,
+        z1: localCut,
+        offsetY: (lay.offsetY || 0) - separateGap,
+      });
+      next.push({
+        id: `layer-${layerSeq++}`,
+        z0: localCut,
+        z1: lay.z1,
+        offsetY: (lay.offsetY || 0) + separateGap,
+      });
+    } else {
+      next.push(lay);
+    }
+  }
+  return { layers: next, didCut };
+}
+
+/**
+ * Project 2D planar disc pieces into distinct X-columns for Side View,
+ * grouping front/back pieces that share virtually the same X-interval (e.g. after a top-view horizontal cut).
+ */
+export function getDiscSideColumns(pieces) {
+  if (!pieces || !pieces.length) return [];
+  const raw = pieces.map((p) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const c of p.cells) {
+      for (const pt of c.poly) {
+        const wx = pt.x + (p.offsetX || 0);
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+      }
+    }
+    return { pieceId: p.id, minX, maxX, offsetX: p.offsetX || 0 };
+  });
+
+  raw.sort((a, b) => a.minX - b.minX);
+  const cols = [];
+  for (const item of raw) {
+    const match = cols.find(
+      (col) => Math.abs(col.minX - item.minX) < 0.18 && Math.abs(col.maxX - item.maxX) < 0.18
+    );
+    if (match) {
+      match.pieceIds.push(item.pieceId);
+      match.frontBackCount += 1;
+    } else {
+      cols.push({
+        id: `col-${item.pieceId}`,
+        pieceIds: [item.pieceId],
+        minX: item.minX,
+        maxX: item.maxX,
+        cx: (item.minX + item.maxX) * 0.5,
+        width: item.maxX - item.minX,
+        frontBackCount: 1,
+      });
+    }
+  }
+  return cols;
+}
